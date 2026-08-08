@@ -31,7 +31,7 @@ go build -o equipr ./cmd/equipr
 ## Commands
 
 ```
-equipr add <origin>                       add a marketplace or AP source
+equipr add <origin>                       add a source (marketplace, AP repo, npm, or archive)
 equipr list [source-id]                   list sources, or a source's plugins
 equipr show <source-id>[/plugin]          show source or plugin details
 equipr install <source>/<plugin>[:<comp>] install into detected agents
@@ -115,14 +115,17 @@ equipr doctor                       # No issues found (exit 0)
 
 ## Scripting: `--json`
 
-`list`, `show`, `status`, and `doctor` accept `--json` for machine-readable
-output:
+Every command accepts `--json` for machine-readable output — `list`, `show`,
+`status`, `doctor`, `update` (report), and `add`/`install`/`uninstall`/`remove`
+(confirmation). Progress messages go to stderr, so stdout is pure JSON:
 
 ```sh
 equipr list --json
 equipr show rails-claude-code/my-plugin --json
 equipr status --json
-equipr doctor --json
+equipr update --json
+# add/install/uninstall/remove also accept --json
+equipr add https://example.com/releases/plugin-1.0.0.zip --json
 ```
 
 `--yes` / `-y` skips every interactive prompt: it installs into all detected
@@ -180,7 +183,7 @@ codesigned so they run on Apple Silicon.
 See [docs/RELEASING.md](docs/RELEASING.md) for the full procedure. The goreleaser
 setup mirrors `maquina-app/recuerd0-cli`.
 
-## Install
+## Installing a release
 
 ```sh
 # via Homebrew (once a release is published to maquina-app/homebrew-tap)
@@ -189,3 +192,9 @@ brew install maquina-app/tap/equipr
 # curl one-liner (installs the latest GitHub release, checksum-verified)
 curl -fsSL https://github.com/maquina-app/equipr/releases/latest/download/install.sh | sh
 ```
+
+## Examples
+
+Ready-to-use manifests live in [`examples/`](examples/): a single-plugin Agent
+Plugins package (`ap-plugin/`) and a Claude Code marketplace (`marketplace/`).
+Use them to try `equipr add` against a local path without a network fetch.
