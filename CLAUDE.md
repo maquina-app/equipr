@@ -122,10 +122,11 @@ is disabled, so step 4 is required or the release ships with an empty body.
   confirming sandbox/ is ignored. Use `./sandbox/home`, `./sandbox/config`,
   `./sandbox/state`, `./sandbox/cache` as the fake $HOME/XDG dirs.
 - `[RESOLVED 2026-08]` The original spec files (`equipr-spec.md`, `agent-locations.md`,
-  `ap-vs-marketplace.md`, `equipr-build-brief.md`) were consolidated into this
-  log and the `docs/` folder was removed from the repo. The spec detail is
-  embedded below ("Spec detail, embedded"). Where a spec point was thin, the
-  decision made is flagged here and in the commit.
+  `ap-vs-marketplace.md`, `equipr-build-brief.md`) are consolidated into this log
+  and the `docs/` folder is **gitignored** — it lives on disk for local reference
+  but is not committed. The spec detail is embedded below ("Spec detail,
+  embedded"). Where a spec point was thin, the decision made is flagged here and
+  in the commit.
 - `[RESOLVED Phase 4]` **§11's exact "six update steps" are not spelled out
   anywhere.** Reconstructed as: 1 lock → 2 load records+sources → 3 lazy re-fetch
   (only sources with records; marketplace git-pull, AP local dirs re-scanned or

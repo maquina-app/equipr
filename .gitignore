@@ -1,3 +1,6 @@
+# Local reference docs (kept on disk for reference, not part of the repo)
+/docs/
+
 # Compiled binary
 /equipr
 /bin/
