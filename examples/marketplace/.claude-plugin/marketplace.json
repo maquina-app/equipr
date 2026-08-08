@@ -1,0 +1,6 @@
+{
+  "name": "example-marketplace",
+  "plugins": [
+    { "name": "my-plugin", "source": "./my-plugin", "version": "1.0.0" }
+  ]
+}

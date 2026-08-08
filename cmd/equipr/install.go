@@ -37,6 +37,7 @@ func newInstallCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.mechanism, "mechanism", "", "override install mechanism (copy|symlink)")
 	cmd.Flags().StringVar(&opts.onConflict, "on-conflict", "prompt",
 		"how to handle a locally-modified target: prompt|overwrite|skip|fail")
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
@@ -142,9 +143,13 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return err
 	}
 
+	if jsonFlag(cmd) {
+		return writeJSON(cmd, map[string]any{"installed": dedupeRecords(res.Records)})
+	}
+
 	cmd.Printf("Installed %d component(s) into %d agent(s):\n", len(components), len(targets))
 	seen := map[string]bool{}
-	for _, r := range res.Records {
+	for _, r := range dedupeRecords(res.Records) {
 		key := r.Agent + "/" + r.Component
 		if seen[key] {
 			continue
@@ -153,6 +158,22 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		cmd.Printf("  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
 	}
 	return nil
+}
+
+// dedupeRecords collapses records for the same agent/component (install can
+// produce one record per agent, all with distinct targets).
+func dedupeRecords(recs []*state.InstallRecord) []*state.InstallRecord {
+	seen := map[string]bool{}
+	var out []*state.InstallRecord
+	for _, r := range recs {
+		key := r.Agent + "/" + r.Component
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, r)
+	}
+	return out
 }
 
 // installConfirm returns the conflict-confirmation callback for install. It

@@ -4,8 +4,11 @@
 package source
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -85,7 +88,7 @@ func Detect(dir string) (model.SourceType, error) {
 //   - explicit npm:    prefix, archive: by URL extension
 //   - git remote URL:  has ://, git@ prefix, or .git suffix
 //   - existing path:   git if it's a git repo or a local AP dir; npm (packed via
-//                      npm) if it's a package dir (package.json, no .git)
+//     npm) if it's a package dir (package.json, no .git)
 //   - anything else:   an npm package name (@scope/pkg, pkg, pkg@version)
 func DetectOrigin(origin string) model.OriginKind {
 	o := strings.TrimSpace(origin)
@@ -271,6 +274,46 @@ func readPluginManifest(path string) (*pluginJSON, bool) {
 		return nil, false
 	}
 	return &pj, true
+}
+
+// TreeDigest returns a sha256 over every file under dir (excluding the .git
+// dir, which changes on every pull), in deterministic order. It is used to
+// record a source's content digest at add/update time so `doctor` can detect a
+// tampered or regenerated cache. A missing dir yields "".
+func TreeDigest(dir string) string {
+	h := sha256.New()
+	var files []string
+	err := filepath.Walk(dir, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, rerr := filepath.Rel(dir, p)
+		if rerr != nil {
+			return rerr
+		}
+		if fi.IsDir() {
+			// skip the .git dir entirely
+			if rel == ".git" || strings.HasPrefix(rel, ".git"+string(filepath.Separator)) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		files = append(files, rel)
+		return nil
+	})
+	if err != nil {
+		return ""
+	}
+	sort.Strings(files)
+	for _, rel := range files {
+		io.WriteString(h, rel)
+		h.Write([]byte{0})
+		if raw, err := os.ReadFile(filepath.Join(dir, rel)); err == nil {
+			h.Write(raw)
+		}
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 func fileExists(path string) bool {

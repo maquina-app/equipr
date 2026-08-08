@@ -33,22 +33,26 @@ const (
 
 // Source is a single source of plugins added via `equipr add`.
 type Source struct {
-	ID       string     `json:"id"`        // stable identifier, derived from origin
-	Type     SourceType `json:"type"`      // marketplace | plugin
-	Origin   string     `json:"origin"`    // URL or filesystem path given to add
-	Kind     OriginKind `json:"kind,omitempty"` // how the origin is fetched (git|npm|archive)
-	Version  string     `json:"version,omitempty"`
-	LocalDir string     `json:"local_dir"` // local directory the source was fetched to
-	Plugins  []*Plugin  `json:"plugins"`
-	AddedAt  time.Time  `json:"added_at"`
+	ID      string     `json:"id"`             // stable identifier, derived from origin
+	Type    SourceType `json:"type"`           // marketplace | plugin
+	Origin  string     `json:"origin"`         // URL or filesystem path given to add
+	Kind    OriginKind `json:"kind,omitempty"` // how the origin is fetched (git|npm|archive)
+	Version string     `json:"version,omitempty"`
+	// Digest is a sha256 over the fetched source tree (excluding .git), recorded
+	// at add/update time so `equipr doctor` can detect a tampered / regenerated
+	// cache. Empty for sources added before this field existed.
+	Digest   string    `json:"digest,omitempty"`
+	LocalDir string    `json:"local_dir"` // local directory the source was fetched to
+	Plugins  []*Plugin `json:"plugins"`
+	AddedAt  time.Time `json:"added_at"`
 }
 
 // Plugin is one installable plugin within a Source.
 type Plugin struct {
-	SourceID    string      `json:"source_id"`
-	Name        string      `json:"name"`
-	Version     string      `json:"version"`
-	Description string      `json:"description,omitempty"`
+	SourceID    string `json:"source_id"`
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	Description string `json:"description,omitempty"`
 	// SourceDir is the subdirectory within the source's LocalDir that holds
 	// this plugin's content. "." for an AP (single-plugin) source.
 	SourceDir  string      `json:"source_dir"`

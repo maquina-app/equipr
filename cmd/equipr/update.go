@@ -28,6 +28,7 @@ func newUpdateCmd() *cobra.Command {
 	cmd.Flags().BoolVar(&opts.dryRun, "dry-run", false, "report what would change without writing anything")
 	cmd.Flags().StringVar(&opts.onConflict, "on-conflict", "prompt",
 		"how to handle a locally-modified target: prompt|overwrite|skip|fail")
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
@@ -76,7 +77,32 @@ func validatePolicy(p install.ConflictPolicy) error {
 	return fmt.Errorf("invalid --on-conflict %q (want prompt|overwrite|skip|fail)", p)
 }
 
+// updateJSON is the --json payload for `equipr update`.
+type updateJSON struct {
+	DryRun  bool                       `json:"dry_run"`
+	Changes []install.Change           `json:"changes"`
+	Counts  map[install.ChangeKind]int `json:"counts"`
+}
+
 func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun bool) {
+	if jsonFlag(cmd) {
+		counts := map[install.ChangeKind]int{}
+		for _, c := range res.Changes {
+			counts[c.Kind]++
+		}
+		out := updateJSON{
+			DryRun:  dryRun,
+			Changes: res.Changes,
+			Counts:  counts,
+		}
+		if out.Changes == nil {
+			out.Changes = []install.Change{}
+		}
+		if err := writeJSON(cmd, out); err != nil {
+			_ = err
+		}
+		return
+	}
 	header := "Updated"
 	if dryRun {
 		header = "Dry run (nothing written)"

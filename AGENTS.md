@@ -198,6 +198,31 @@ internal/ui         # huh-based prompts
   (npm/archive re-fetch from origin), then falls back to the existing
   git-based marketplace/plugin logic for `Kind == ""` (legacy sources).
 
+## Phase 8 decisions (flagged — see HANDOFF.md for detail)
+
+- `[RESOLVED Phase 8]` **Releases are manual, not CI**. The old
+  `.github/workflows/release.yml` was removed. `.goreleaser.yaml` mirrors
+  `maquina-app/recuerd0-cli`: cross-platform binaries (darwin ad-hoc codesigned
+  via `scripts/sign-darwin.sh` so they run on Apple Silicon), archives,
+  `checksums.txt`, a Homebrew cask pushed to `maquina-app/homebrew-tap`, nfpm
+  deb/rpm, and `install.sh` as a Release asset. Cut from a Mac with
+  `HOMEBREW_TAP_TOKEN=$(gh auth token) GITHUB_TOKEN=$(gh auth token) goreleaser
+  release --clean`; the full procedure is in `docs/RELEASING.md`. `main.go`
+  declares `commit`/`date` vars for the goreleaser `-X` ldflags.
+- `[RESOLVED Phase 8]` **`--json` now covers the mutating commands too**
+  (`add`/`install`/`uninstall`/`remove` + the existing `list`/`show`/`status`/
+  `doctor`/`update`). To keep stdout parseable, `add`'s "Fetching" progress line
+  moved to stderr (`cmd.PrintErrf`). `sourceSummary` gained `kind`.
+- `[RESOLVED Phase 8]` **Archive download sniffs magic bytes** (zip `PK\x03\x04`,
+  gzip `\x1f\x8b`) before falling back to the URL extension, so a mislabeled
+  `.zip`/`.tar.gz` still extracts.
+- `[RESOLVED Phase 8]` **Source integrity is an equipr extension beyond §13**: a
+  `Source.Digest` (sha256 over the fetched tree excluding `.git`, via
+  `source.TreeDigest`) is recorded at add/update, and `doctor` gained a 4th case,
+  `modified-cache`, flagging a registered source whose cache dir no longer
+  matches. Sources added before digests existed (empty `Digest`) are skipped, so
+  it's backward compatible.
+
 - `[RESOLVED Phase 6]` **Never `find /` or grep the whole disk** to locate module
   sources or anything else. Resolve the module cache once with `go env GOMODCACHE`
   and read under that path only (e.g. `$GOMODCACHE/github.com/adrg/xdg@v0.5.3/`).
@@ -259,20 +284,23 @@ tree clean between phases.
 
 ---
 
-## HANDOFF — Phases 0–7 complete (all §8 fetch methods implemented)
+## HANDOFF — Phases 0–8 complete
 
-**Where we are (all committed, `go vet`/`go test -race` green):** Phases 0–7 are
-DONE. Phase 7 implemented the two fetch methods the brief's §8 listed but Phase 1
-deferred: **npm** (`fetchr.NpmPack`, shell out to `npm pack`) and **archive**
-(`fetchr.ArchiveDownload`, stdlib zip/tar.gz). `add` now classifies origins
-(`source.DetectOrigin` → `model.OriginKind`) and fetches via a unified
-`fetchr.Fetch`; `update`'s lazy re-fetch keys on `Kind`. See PLAN.md session log
-+ AGENTS.md Phase 7 decisions.
+**Where we are (all committed, `go vet`/`go test -race` green, gofmt clean):**
+Phases 0–8 are DONE. Phase 8 added manual goreleaser releases (Homebrew cask,
+mirroring recuerd0-cli; no release CI), `update --json` + `--json` on the
+mutating commands, archive magic-byte sniffing, source-integrity digests
+(`doctor` `modified-cache`), an `examples/` folder, and shell-completion docs.
+The full goreleaser snapshot pipeline was validated locally.
 
 **How to verify current state:**
 ```
 go build ./... && go vet ./... && go test ./... -race -count=1
+# release config + full pipeline dry-run:
+goreleaser check && make release-snapshot
 ```
+
+**Releases are manual** — see `docs/RELEASING.md` for the procedure.
 Sanity check end-to-end (fake $HOME, local AP git fixture):
 ```
 # fixture must be a git repo (`add` clones it)

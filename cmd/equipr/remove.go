@@ -22,6 +22,7 @@ func newRemoveCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&opts.purge, "purge", false,
 		"also drop the source's install records, remove installed files, and delete its cache clone")
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
@@ -37,6 +38,13 @@ func runRemove(cmd *cobra.Command, sourceID string, opts *removeOptions) error {
 	})
 	if err != nil {
 		return err
+	}
+	if jsonFlag(cmd) {
+		return writeJSON(cmd, map[string]any{
+			"removed_source":  summarizeSource(res.RemovedSource),
+			"purge":           opts.purge,
+			"dropped_records": len(res.DroppedRecords),
+		})
 	}
 	cmd.Printf("Removed source %s (%s)\n", res.RemovedSource.ID, res.RemovedSource.Type)
 	if opts.purge {

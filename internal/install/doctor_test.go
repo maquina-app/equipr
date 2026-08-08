@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/maquina-app/equipr/internal/source"
 )
 
 // TestDoctorOrphanedRecord covers the Phase 5 DoD case: after `equipr remove`
@@ -88,7 +90,53 @@ func TestDoctorBrokenSymlink(t *testing.T) {
 	}
 }
 
-// TestDoctorClean verifies a healthy setup reports no issues.
+// TestDoctorModifiedCache covers the equipr-extended doctor case: a source's
+// cache dir no longer matches its recorded content digest.
+func TestDoctorModifiedCache(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	// Record a content digest baseline for the source.
+	srcs, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcs[0].Digest = source.TreeDigest(cache)
+	if err := sourcesStore.Save(srcs); err != nil {
+		t.Fatal(err)
+	}
+
+	// Unchanged cache → no modified-cache issue.
+	issues, err := Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, is := range issues {
+		if is.Kind == "modified-cache" {
+			t.Errorf("unexpected modified-cache on clean cache: %+v", is)
+		}
+	}
+
+	// Tamper the cache → flagged.
+	if err := os.WriteFile(filepath.Join(cache, "skills", "demo", "SKILL.md"), []byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	issues, err = Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	for _, is := range issues {
+		if is.Kind == "modified-cache" {
+			found++
+		}
+	}
+	if found != 1 {
+		t.Fatalf("modified-cache issues = %d, want 1 (%+v)", found, issues)
+	}
+}
+
 func TestDoctorClean(t *testing.T) {
 	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
 	cache, sourcesStore, st, home := newUpdateHarness(t, repo)

@@ -42,21 +42,53 @@ func ArchiveDownload(url, dest string) error {
 		return err
 	}
 
-	lower := strings.ToLower(url)
+	// Dispatch on the file's magic bytes, falling back to the URL extension so a
+	// mislabeled .zip/.tar.gz still extracts (spec §8: archive download).
 	var extract func(string, string) error
-	switch {
-	case strings.HasSuffix(lower, ".zip"):
+	switch sniffArchive(tmp.Name()) {
+	case "zip":
 		extract = extractZip
-	case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
+	case "gzip":
 		extract = extractTarGz
 	default:
-		return fmt.Errorf("unsupported archive type for %s (want .zip, .tar.gz, .tgz)", url)
+		lower := strings.ToLower(url)
+		switch {
+		case strings.HasSuffix(lower, ".zip"):
+			extract = extractZip
+		case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
+			extract = extractTarGz
+		default:
+			return fmt.Errorf("unsupported archive type for %s (want .zip, .tar.gz, .tgz)", url)
+		}
 	}
 
 	if err := prepDest(dest); err != nil {
 		return err
 	}
 	return extract(tmp.Name(), dest)
+}
+
+// sniffArchive inspects the leading bytes of an archive file and returns
+// "zip", "gzip", or "". It is a cheap magic-number check (zip: PK\x03\x04,
+// gzip: \x1f\x8b) used to tolerate mismatched Content-Type / URL extensions.
+func sniffArchive(path string) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	var b [4]byte
+	n, _ := io.ReadFull(f, b[:])
+	if n < 2 {
+		return ""
+	}
+	if b[0] == 0x1f && b[1] == 0x8b {
+		return "gzip"
+	}
+	if n >= 4 && b[0] == 'P' && b[1] == 'K' && b[2] == 0x03 && b[3] == 0x04 {
+		return "zip"
+	}
+	return ""
 }
 
 // extractZip writes the contents of a zip archive into dest, stripping a single

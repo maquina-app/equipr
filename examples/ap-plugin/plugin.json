@@ -1,0 +1,7 @@
+{
+  "$schema": "https://agent-plugins.org/v1",
+  "name": "demo",
+  "version": "1.0.0",
+  "description": "Example Agent Plugins package",
+  "author": { "name": "Maquina", "email": "mario@maquina.app" }
+}

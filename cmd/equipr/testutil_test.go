@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -55,10 +56,26 @@ func fakeEnvWithAgents(t *testing.T, agents bool) string {
 // mapping is asserted separately via exitCodeFor.
 func execute(t *testing.T, args ...string) (string, error) {
 	t.Helper()
+	return runCLI(t, nil, args...)
+}
+
+// executeOut is like execute but captures only stdout (stderr is discarded), so
+// progress messages don't corrupt `--json` parsing.
+func executeOut(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	return runCLI(t, io.Discard, args...)
+}
+
+func runCLI(t *testing.T, stderr io.Writer, args ...string) (string, error) {
+	t.Helper()
 	root := newRootCmd()
 	var buf bytes.Buffer
 	root.SetOut(&buf)
-	root.SetErr(&buf)
+	if stderr == nil {
+		root.SetErr(&buf)
+	} else {
+		root.SetErr(stderr)
+	}
 	root.SetArgs(args)
 	err := root.Execute()
 	return buf.String(), err

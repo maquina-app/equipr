@@ -1,8 +1,8 @@
 package main
 
 import (
-	"github.com/spf13/cobra"
 	"github.com/maquina-app/equipr/internal/install"
+	"github.com/spf13/cobra"
 )
 
 func newStatusCmd() *cobra.Command {

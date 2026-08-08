@@ -73,13 +73,13 @@ const (
 
 // Change describes one recorded component's outcome during update.
 type Change struct {
-	SourceID   string
-	Plugin     string
-	Component  string
-	Agent      string
-	Kind       ChangeKind
-	OldVersion string
-	NewVersion string
+	SourceID   string     `json:"source_id"`
+	Plugin     string     `json:"plugin"`
+	Component  string     `json:"component"`
+	Agent      string     `json:"agent"`
+	Kind       ChangeKind `json:"kind"`
+	OldVersion string     `json:"old_version"`
+	NewVersion string     `json:"new_version"`
 }
 
 // UpdateParams configures an update run.
@@ -146,6 +146,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if err != nil {
 			return nil, fmt.Errorf("reload source %q after fetch: %w", s.ID, err)
 		}
+		reloaded.Digest = source.TreeDigest(reloaded.LocalDir)
 		fresh[id] = reloaded
 		refreshed[id] = true
 	}

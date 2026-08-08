@@ -62,7 +62,7 @@ func makeZip(t *testing.T, wrapper string, files map[string]string) string {
 }
 
 var archiveFiles = map[string]string{
-	"plugin.json":         `{"name":"demo","version":"1.0.0"}`,
+	"plugin.json":          `{"name":"demo","version":"1.0.0"}`,
 	"skills/demo/SKILL.md": "# demo\nv1\n",
 }
 
@@ -113,5 +113,47 @@ func TestArchiveDownloadFailureLeavesDest(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dest, "keep")); err != nil {
 		t.Errorf("dest was wiped on failed download: %v", err)
+	}
+}
+
+// TestArchiveMagicSniff verifies a mislabeled URL extension is overridden by the
+// archive's magic bytes (a .zip served as .tar.gz and vice versa).
+func TestArchiveMagicSniff(t *testing.T) {
+	cases := []struct {
+		ext  string
+		make func(t *testing.T) string
+	}{
+		{"zip", func(t *testing.T) string { return makeZip(t, "pkg", archiveFiles) }},
+		{"tar.gz", func(t *testing.T) string { return makeTarGz(t, "package", archiveFiles) }},
+	}
+	for _, tc := range cases {
+		t.Run(tc.ext, func(t *testing.T) {
+			archive := tc.make(t)
+			// Serve a COPY of the archive under the WRONG extension so the file
+			// exists but the URL lies about its type (forces magic-byte sniffing).
+			wrongName := "bundle.zip"
+			if tc.ext == "zip" {
+				wrongName = "bundle.tar.gz"
+			}
+			wrong := filepath.Join(filepath.Dir(archive), wrongName)
+			raw, err := os.ReadFile(archive)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(wrong, raw, 0o644); err != nil {
+				t.Fatal(err)
+			}
+			srv := httptest.NewServer(http.FileServer(http.Dir(filepath.Dir(archive))))
+			defer srv.Close()
+			dest := t.TempDir()
+			if err := ArchiveDownload(srv.URL+"/"+wrongName, dest); err != nil {
+				t.Fatalf("ArchiveDownload with mislabeled ext: %v", err)
+			}
+			for rel := range archiveFiles {
+				if _, err := os.Stat(filepath.Join(dest, rel)); err != nil {
+					t.Errorf("extracted %s missing: %v", rel, err)
+				}
+			}
+		})
 	}
 }

@@ -9,7 +9,7 @@ import (
 func newDoctorCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "doctor",
-		Short: "Check install health (broken symlinks, vanished config dirs, orphaned records)",
+		Short: "Check install health (broken symlinks, vanished config dirs, orphaned records, modified cache)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runDoctor(cmd)

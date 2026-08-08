@@ -11,6 +11,8 @@ import (
 )
 
 var version = "dev"
+var commit = "dev"
+var date = "dev"
 
 func newRootCmd() *cobra.Command {
 	cmd := &cobra.Command{

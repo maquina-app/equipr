@@ -6,6 +6,7 @@ import (
 
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
+	"github.com/maquina-app/equipr/internal/source"
 	"github.com/maquina-app/equipr/internal/state"
 )
 
@@ -84,6 +85,23 @@ func Doctor(p DoctorParams) ([]DoctorIssue, error) {
 						r.Plugin, r.Component, r.Agent, r.Target, dest),
 				})
 			}
+		}
+	}
+
+	// modified-cache is an equipr extension beyond §13's three cases: a source's
+	// on-disk cache dir no longer matches the content digest recorded at
+	// add/update time (tampered, regenerated, or deleted). Sources added before
+	// digests existed have no baseline and are skipped.
+	for _, s := range sources {
+		if s.Digest == "" {
+			continue
+		}
+		if got := source.TreeDigest(s.LocalDir); got != s.Digest {
+			issues = append(issues, DoctorIssue{
+				Kind: "modified-cache",
+				Detail: fmt.Sprintf("source %q cache dir %s no longer matches the recorded digest "+
+					"(re-run `equipr add %s` or `equipr update` to refresh)", s.ID, s.LocalDir, s.Origin),
+			})
 		}
 	}
 	return issues, nil

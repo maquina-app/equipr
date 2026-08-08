@@ -12,8 +12,8 @@ Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
 
 ## Where we are
 
-**Phases 0–7 are DONE and committed** (working tree clean, `go vet` /
-`go test ./... -race` green):
+**Phases 0–8 are DONE and committed** (working tree clean, `go vet` /
+`go test ./... -race` green, gofmt clean):
 
 - **Phase 0** scaffold · **Phase 1** model/source/fetchr/version/config + add/list/show
 - **Phase 2** agent detection + skill/command install (§10.2 copy/symlink, §9.4 SKILL.md)
@@ -27,13 +27,15 @@ Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
   exit codes (§14) via `internal/errcode` sentinels + `cmd/equipr/exitcode.go`;
   global `--yes`/`-y`; real README; `--help` reconciliation; first `cmd/equipr`
   tests covering all 9 commands; removed the unused `stubbed()` helper.
-- **Phase 7** npm + archive sourcing — `add` now also accepts an npm package
-  spec (or local package dir) and an archive URL; the §8 fetch set (git, npm
-  pack, archive download) is now complete. See AGENTS.md Phase 7 decisions.
+- **Phase 7** npm + archive sourcing — the §8 fetch set (git, npm pack, archive
+  download) is complete. See AGENTS.md Phase 7 decisions.
+- **Phase 8** polish/integrity/manual releases — manual goreleaser + Homebrew
+  cask (mirrors recuerd0-cli), `docs/RELEASING.md` procedure, `--json` on the
+  mutating commands + `update --json`, archive magic-byte sniffing, source
+  integrity digests + `doctor modified-cache`, `examples/`, shell-completion docs.
+  See AGENTS.md Phase 8 decisions.
 
-**Next: none — the brief's fetch/install/update/remove feature set is complete.**
-Remaining nice-to-haves are non-spec: goreleaser Homebrew publishing, more
-`--json` surfaces (update report), a `completions` command beyond cobra's default.
+**Next: none — the brief's feature set is complete and the polish pass is done.**
 
 ---
 

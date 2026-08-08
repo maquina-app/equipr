@@ -101,6 +101,20 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 | hermetic tests (no network) | ✅ |
 | **Phase 7 DoD** | ✅ |
 
+## Phase 8 — polish, integrity & manual releases (nice-to-haves)
+| Task | Status |
+|------|--------|
+| goreleaser + Homebrew cask (mirrors recuerd0-cli) | ✅ |
+| manual release procedure (docs/RELEASING.md; no release CI) | ✅ |
+| update --json | ✅ |
+| --json for add/install/uninstall/remove | ✅ |
+| shell completions docs | ✅ |
+| archive magic-byte sniffing (mislabeled ext) | ✅ |
+| source integrity digest + doctor modified-cache | ✅ |
+| tests: marketplace archive, update archive, TreeDigest, magic sniff, --json | ✅ |
+| examples/ + README polish | ✅ |
+| **Phase 8 DoD** | ✅ |
+
 ---
 
 ## Session log
@@ -194,3 +208,19 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
   npm pack (local dir pack; skipped if npm absent), cmd `add` for archive + npm,
   IDFromOrigin extensions. Verified e2e: add+install from a local npm package
   dir and a served zip. All green with -race.
+- **Session 8**: Implemented **Phase 8** (polish/integrity/manual releases).
+  Mirroring `maquina-app/recuerd0-cli`, rewrote `.goreleaser.yaml` (cross-platform
+  binaries + ad-hoc darwin codesign, archives, checksums.txt, Homebrew cask to
+  `maquina-app/homebrew-tap`, nfpm deb/rpm, `install.sh` Release asset) and added
+  `scripts/sign-darwin.sh` + `scripts/install.sh` + a `Makefile` (build/test/
+  release-check/release-snapshot). Removed `.github/workflows/release.yml` —
+  releases are cut manually from a Mac; documented the full procedure in
+  `docs/RELEASING.md` (+ README + AGENTS.md). Added `update --json` and `--json`
+  to `add`/`install`/`uninstall`/`remove` (progress messages moved to stderr so
+  stdout stays parseable). Archive download now sniffs magic bytes so a
+  mislabeled `.zip`/`.tar.gz` still extracts. Added source integrity: `Source.Digest`
+  (sha256 over the fetched tree, excluding `.git`), recorded at add/update, and a
+  new doctor case `modified-cache`. Added `sourceSummary.Kind`, an `examples/`
+  folder, and shell-completion docs. Tests: `--json` scripting flow, marketplace
+  archive add, update archive source, TreeDigest, magic-sniff, doctor
+  modified-cache. Validated the full goreleaser snapshot pipeline. All green.

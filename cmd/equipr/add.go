@@ -3,21 +3,22 @@ package main
 import (
 	"path/filepath"
 
-	"github.com/spf13/cobra"
 	"github.com/maquina-app/equipr/internal/fetchr"
 	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/source"
+	"github.com/spf13/cobra"
 )
 
 func newAddCmd() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "add <origin>",
-		Short: "Add a source (marketplace or Agent Plugins repo)",
+		Short: "Add a source (marketplace, Agent Plugins repo, npm package, or archive URL)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runAdd(cmd, args[0])
 		},
 	}
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
@@ -33,7 +34,7 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	// Classify the origin (git / npm / archive) and fetch it (spec §8). Re-add
 	// of an existing source refreshes: git pulls, npm/archive re-fetch.
 	kind := source.DetectOrigin(origin)
-	cmd.Println("Fetching", origin)
+	cmd.PrintErrf("Fetching %s\n", origin)
 	sha, err := fetchr.Fetch(kind, origin, dest)
 	if err != nil {
 		return err
@@ -43,6 +44,7 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	if err != nil {
 		return err
 	}
+	src.Digest = source.TreeDigest(dest)
 
 	list, err := a.allSources()
 	if err != nil {
@@ -53,6 +55,9 @@ func runAdd(cmd *cobra.Command, origin string) error {
 		return err
 	}
 
+	if jsonFlag(cmd) {
+		return writeJSON(cmd, map[string]any{"source": summarizeSource(src)})
+	}
 	cmd.Printf("Added %s (%s, fetched via %s) with %d plugin(s)\n", src.ID, src.Type, src.Kind, len(src.Plugins))
 	for _, p := range src.Plugins {
 		cmd.Printf("  - %s %s\n", p.Name, p.Version)

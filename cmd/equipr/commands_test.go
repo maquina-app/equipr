@@ -477,6 +477,55 @@ func TestAddArchiveCommand(t *testing.T) {
 	}
 }
 
+// TestAddMarketplaceArchiveCommand verifies a multi-plugin marketplace packaged
+// as an archive (zip) is detected, fetched, and parsed into all plugins.
+func TestAddMarketplaceArchiveCommand(t *testing.T) {
+	fakeEnv(t)
+
+	zpath := filepath.Join(t.TempDir(), "market.zip")
+	zf, err := os.Create(zpath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	files := map[string]string{
+		".claude-plugin/marketplace.json": `{"name":"m","plugins":[
+			{"name":"alpha","source":"./alpha","version":"1.0.0"},
+			{"name":"beta","source":"./beta","version":"2.0.0"}]}`,
+		"alpha/.claude-plugin/plugin.json":  `{"name":"alpha","version":"1.2.0"}`,
+		"alpha/skills/alpha-skill/SKILL.md": "# alpha\n",
+		"beta/.claude-plugin/plugin.json":   `{"name":"beta","version":"2.0.0"}`,
+		"beta/skills/beta-skill/SKILL.md":   "# beta\n",
+	}
+	for rel, content := range files {
+		// A single uniform wrapper dir "market/" so stripPrefix unwraps it.
+		w, err := zw.Create("market/" + rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zw.Close()
+	zf.Close()
+
+	srv := httptest.NewServer(http.FileServer(http.Dir(filepath.Dir(zpath))))
+	defer srv.Close()
+
+	out, err := execute(t, "add", srv.URL+"/market.zip")
+	if err != nil {
+		t.Fatalf("add marketplace archive: %v\n%s", err, out)
+	}
+	sources := readSources(t)
+	if len(sources) != 1 || sources[0].Type != model.SourceTypeMarketplace {
+		t.Fatalf("sources after marketplace archive add = %+v", sources)
+	}
+	if len(sources[0].Plugins) != 2 {
+		t.Fatalf("parsed %d plugins, want 2", len(sources[0].Plugins))
+	}
+}
+
 func TestAddNpmCommand(t *testing.T) {
 	if _, err := exec.LookPath("npm"); err != nil {
 		t.Skip("npm not installed; skipping")

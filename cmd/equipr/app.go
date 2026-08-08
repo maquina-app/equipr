@@ -15,8 +15,8 @@ import (
 // app carries the resolved filesystem layout and stores for a single command
 // invocation. Keeping it a struct makes the CLI testable with a temp $HOME.
 type app struct {
-	paths   config.Paths
-	sources *config.SourcesStore
+	paths    config.Paths
+	sources  *config.SourcesStore
 	installs *state.Store
 }
 

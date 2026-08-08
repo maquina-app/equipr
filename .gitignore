@@ -1,7 +1,12 @@
 # Compiled binary
 /equipr
+/bin/
 /dist/
 *.exe
+*.exe~
+*.dll
+*.so
+*.dylib
 
 # Go
 *.test

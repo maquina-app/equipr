@@ -8,14 +8,15 @@ import (
 	"github.com/maquina-app/equipr/internal/model"
 )
 
-// sourceSummary and pluginSummary are the --json payloads for list/show.
+// sourceSummary and pluginSummary are the --json payloads for list/show/add.
 type sourceSummary struct {
-	ID          string          `json:"id"`
+	ID          string           `json:"id"`
 	Type        model.SourceType `json:"type"`
-	Origin      string          `json:"origin,omitempty"`
-	Version     string          `json:"version,omitempty"`
-	PluginCount int             `json:"plugin_count"`
-	Plugins     []pluginSummary `json:"plugins"`
+	Kind        model.OriginKind `json:"kind,omitempty"`
+	Origin      string           `json:"origin,omitempty"`
+	Version     string           `json:"version,omitempty"`
+	PluginCount int              `json:"plugin_count"`
+	Plugins     []pluginSummary  `json:"plugins"`
 }
 
 type pluginSummary struct {
@@ -32,6 +33,7 @@ func summarizeSource(s *model.Source) sourceSummary {
 	out := sourceSummary{
 		ID:          s.ID,
 		Type:        s.Type,
+		Kind:        s.Kind,
 		Origin:      s.Origin,
 		Version:     s.Version,
 		PluginCount: len(s.Plugins),

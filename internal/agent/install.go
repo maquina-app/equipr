@@ -12,12 +12,12 @@ import (
 // Installed describes where a component was placed, used to build an
 // InstallRecord.
 type Installed struct {
-	AgentID    ID
-	Component  string
+	AgentID       ID
+	Component     string
 	ComponentType model.ComponentType
-	Mechanism  Mechanism
-	Target     string // installed path (for commands: .../<name>/SKILL.md)
-	SourcePath string // origin path (copied from, or symlink target)
+	Mechanism     Mechanism
+	Target        string // installed path (for commands: .../<name>/SKILL.md)
+	SourcePath    string // origin path (copied from, or symlink target)
 }
 
 // InstallSkill places a skill component for the agent, returning the placement.

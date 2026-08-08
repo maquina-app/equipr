@@ -1,3 +1,21 @@
+# goreleaser v2 — one config produces all the equipr artifact types:
+#   1. cross-compiled binaries (darwin/linux/windows × amd64/arm64) in
+#      equipr-<os>-<arch> archives
+#   2. checksums.txt (sha256)
+#   3. a Homebrew cask pushed to the maquina-app/homebrew-tap repo
+#   4. .deb + .rpm packages via the built-in nfpm
+#
+# Releases are cut MANUALLY and locally from a Mac with `goreleaser release
+# --clean` (see docs/RELEASING.md). There is deliberately no release CI workflow
+# (the old .github/workflows/release.yml was removed). The GitHub Release is
+# published to this same repo (maquina-app/equipr).
+#
+# Darwin binaries are ad-hoc codesigned in a build post-hook
+# (scripts/sign-darwin.sh) so they run on Apple Silicon; this requires releasing
+# from macOS.
+#
+# Validate locally with `goreleaser check`; dry-run with
+# `goreleaser release --snapshot --clean`.
 version: 2
 
 project_name: equipr
@@ -5,7 +23,6 @@ project_name: equipr
 before:
   hooks:
     - go mod tidy
-    - go vet ./...
 
 builds:
   - id: equipr
@@ -13,57 +30,97 @@ builds:
     binary: equipr
     env:
       - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags:
+      - -s -w -X main.version={{ .Version }} -X main.commit={{ .Commit }} -X main.date={{ .CommitDate }}
     goos:
-      - linux
       - darwin
+      - linux
       - windows
     goarch:
       - amd64
       - arm64
-    ldflags:
-      - -s -w
-      - -X main.version={{ .Version }}
-      - -X main.commit={{ .Commit }}
-      - -X main.date={{ .CommitDate }}
+    hooks:
+      # Ad-hoc codesign the darwin binaries right after build (a no-op for other
+      # OSes) so the released macOS binaries run on Apple Silicon — arm64 SIGKILLs
+      # an unsigned Mach-O. Signing here (before archiving) means the tar.gz, the
+      # Homebrew cask binary, and the checksums all reflect the signed binary.
+      # Requires releasing from a Mac for `codesign`.
+      post:
+        - cmd: ./scripts/sign-darwin.sh "{{ .Path }}" "{{ .Os }}"
+          output: true
 
 archives:
-  - id: default
-    ids: [equipr]
-    formats: [tar.gz]
-    name_template: >-
-      {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
+  - id: equipr
+    # equipr-<os>-<arch> asset naming: tar.gz for darwin/linux, zip for windows.
+    name_template: "equipr-{{ .Os }}-{{ .Arch }}"
+    formats: ["tar.gz"]
     format_overrides:
       - goos: windows
-        formats: [zip]
+        formats: ["zip"]
+    files:
+      - README.md
+      - scripts/install.sh
 
 checksum:
   name_template: "checksums.txt"
+  algorithm: sha256
+
+snapshot:
+  version_template: "{{ incpatch .Version }}-next"
 
 changelog:
-  sort: asc
-  filters:
-    exclude:
-      - "^docs:"
-      - "^test:"
-      - "^chore:"
+  disable: true
 
+# Homebrew → a dedicated tap repo. goreleaser v2 ships casks (the deprecated
+# `brews` formula generator is gone); a cask is macOS-only, which fits — the CLI's
+# brew audience is macOS. `brew install maquina-app/tap/equipr` works once the
+# cask lands in maquina-app/homebrew-tap. The binary is ad-hoc signed at build
+# time (so it execs on Apple Silicon); the post-install hook also strips the
+# quarantine xattr.
+homebrew_casks:
+  - name: equipr
+    repository:
+      owner: maquina-app
+      name: homebrew-tap
+      # A cross-repo PAT (built-in GITHUB_TOKEN can't push to another repo).
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: "https://github.com/maquina-app/equipr"
+    description: "Equip your coding agents with skills, commands, and MCP servers"
+    binaries:
+      - equipr
+    hooks:
+      post:
+        install: |
+          if OS.mac?
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/equipr"]
+          end
+
+# .deb + .rpm via the built-in nfpm packager.
+nfpms:
+  - id: equipr
+    package_name: equipr
+    vendor: "Maquina"
+    homepage: "https://github.com/maquina-app/equipr"
+    maintainer: "Mario Alberto Chávez Cárdenas <mario@maquina.app>"
+    description: "Equip your coding agents with skills, commands, and MCP servers"
+    license: "MIT"
+    formats:
+      - deb
+      - rpm
+    bindir: /usr/local/bin
+    contents:
+      - src: README.md
+        dst: /usr/share/doc/equipr/README.md
+
+# install.sh is uploaded as a Release asset so a stable
+# releases/latest/download/install.sh URL backs the curl one-liner.
 release:
-  # github:
-  #   owner: <your-github-username>
-  #   name: equipr
-  # Uncomment and set once the repo exists under a real owner.
-  # GoReleaser infers this from the git remote if left unset, so this
-  # block is optional unless you need to override it.
-
-# Homebrew publishing intentionally omitted for now — GoReleaser v2.16+
-# uses `homebrew_casks` (the old `brews` config is fully deprecated), which
-# needs a separate `homebrew-tap` repo and a HOMEBREW_TAP_TOKEN secret.
-# Add it once the tool is stable enough to want a `brew install` path:
-#
-# homebrew_casks:
-#   - repository:
-#       owner: <your-github-username>
-#       name: homebrew-tap
-#     homepage: "https://github.com/<your-github-username>/equipr"
-#     description: "Equip your coding agents with skills, commands, and MCP servers"
-#     license: MIT
+  draft: false
+  prerelease: auto
+  github:
+    owner: maquina-app
+    name: equipr
+  extra_files:
+    - glob: ./scripts/install.sh

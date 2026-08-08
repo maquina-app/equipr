@@ -38,7 +38,7 @@ equipr install <source>/<plugin>[:<comp>] install into detected agents
 equipr update                             re-fetch sources + re-apply installs
 equipr remove <source-id> [--purge]       remove a source (optionally purge)
 equipr uninstall <source>/<plugin>[:<comp>] remove installed files + records
-equipr doctor                             check install health
+equipr doctor                             check install health + cache integrity
 equipr status                             report every recorded install
 ```
 
@@ -153,3 +153,39 @@ State, config, and cache follow the XDG Base Directory layout:
 
 `installs.json` records carry a content hash so `update` can detect local
 modifications (spec §10.3) before overwriting anything.
+
+## Shell completions
+
+cobra generates completion scripts for bash, zsh, fish, and PowerShell:
+
+```sh
+# bash
+source <(equipr completion bash)
+# zsh
+source <(equipr completion zsh)
+# fish
+equipr completion fish | source
+```
+
+Persist it by appending the output to your shell's rc file, or install to the
+standard location (zsh): `equipr completion zsh > ${fpath[1]}/_equipr`.
+
+## Releases
+
+Releases are cut **manually and locally from a Mac** with GoReleaser — there is
+no release CI workflow. A release publishes cross-platform binaries, a Homebrew
+cask, `.deb`/`.rpm` packages, and `install.sh`; macOS binaries are ad-hoc
+codesigned so they run on Apple Silicon.
+
+See [docs/RELEASING.md](docs/RELEASING.md) for the full procedure. The goreleaser
+setup mirrors `maquina-app/recuerd0-cli`.
+
+## Install
+
+```sh
+# via Homebrew (once a release is published to maquina-app/homebrew-tap)
+brew install maquina-app/tap/equipr
+
+# curl one-liner (installs the latest GitHub release, checksum-verified)
+curl -fsSL https://github.com/maquina-app/equipr/releases/latest/download/install.sh | sh
+```

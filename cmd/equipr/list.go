@@ -3,8 +3,8 @@ package main
 import (
 	"fmt"
 
-	"github.com/spf13/cobra"
 	"github.com/maquina-app/equipr/internal/model"
+	"github.com/spf13/cobra"
 )
 
 func newListCmd() *cobra.Command {

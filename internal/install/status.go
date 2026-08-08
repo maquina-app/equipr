@@ -12,14 +12,14 @@ import (
 // StatusEntry reports the current state of one recorded install. Status is
 // purely read-only: it never fetches sources, prompts, or writes anything.
 type StatusEntry struct {
-	SourceID      string             `json:"source_id"`
-	Plugin        string             `json:"plugin"`
-	Component     string             `json:"component"`
+	SourceID      string              `json:"source_id"`
+	Plugin        string              `json:"plugin"`
+	Component     string              `json:"component"`
 	ComponentType model.ComponentType `json:"component_type"`
-	Agent         string             `json:"agent"`
-	Mechanism     string             `json:"mechanism"`
-	Target        string             `json:"target"`
-	Version       string             `json:"version"`
+	Agent         string              `json:"agent"`
+	Mechanism     string              `json:"mechanism"`
+	Target        string              `json:"target"`
+	Version       string              `json:"version"`
 	// State is one of "ok", "modified", or "missing".
 	State string `json:"state"`
 }

@@ -16,17 +16,17 @@ import (
 
 // InstallRecord records a single component installed into one agent.
 type InstallRecord struct {
-	ID            string             `json:"id"`
-	SourceID      string             `json:"source_id"`
-	Plugin        string             `json:"plugin"`
-	Component     string             `json:"component"`
+	ID            string              `json:"id"`
+	SourceID      string              `json:"source_id"`
+	Plugin        string              `json:"plugin"`
+	Component     string              `json:"component"`
 	ComponentType model.ComponentType `json:"component_type"`
-	Agent         string             `json:"agent"`
-	Mechanism     string             `json:"mechanism"`
-	Target        string             `json:"target"`
-	SourcePath    string             `json:"source_path"`
-	Hash          string             `json:"hash,omitempty"`
-	InstalledAt   time.Time          `json:"installed_at"`
+	Agent         string              `json:"agent"`
+	Mechanism     string              `json:"mechanism"`
+	Target        string              `json:"target"`
+	SourcePath    string              `json:"source_path"`
+	Hash          string              `json:"hash,omitempty"`
+	InstalledAt   time.Time           `json:"installed_at"`
 }
 
 // Store reads and writes the install manifest under an exclusive lock.
