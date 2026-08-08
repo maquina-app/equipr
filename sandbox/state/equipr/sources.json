@@ -1,0 +1,220 @@
+[
+  {
+    "id": "rails-claude-code",
+    "type": "marketplace",
+    "origin": "https://github.com/maquina-app/rails-claude-code",
+    "local_dir": "/Users/mariochavez/Development/maquina/equipr/sandbox/cache/equipr/sources/rails-claude-code",
+    "plugins": [
+      {
+        "source_id": "rails-claude-code",
+        "name": "rails-simplifier",
+        "version": "1.1.0",
+        "description": "Simplifies and refines Ruby on Rails code following 37signals patterns and the One Person Framework philosophy",
+        "source_dir": "rails-simplifier",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "simplify",
+            "path": "skills/simplify"
+          }
+        ]
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "rails-upgrade-assistant",
+        "version": "1.2.0",
+        "description": "Analyzes Rails applications and generates comprehensive upgrade reports with breaking changes, deprecations, and step-by-step migration guides for Rails 6.0 through 8.1.1",
+        "source_dir": "rails-upgrade-assistant",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code"
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "maquina-ui-standards",
+        "version": "0.6.0",
+        "description": "Build consistent, accessible UIs in Rails using maquina_components — ERB partials styled with Tailwind CSS 4, inspired by shadcn/ui",
+        "source_dir": "maquina-ui-standards",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "ui",
+            "path": "skills/ui"
+          }
+        ]
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "recuerd0",
+        "version": "1.4.0",
+        "description": "Manages workspaces and memories in the Recuerd0 platform — a CLI tool for preserving, versioning, and organizing knowledge from AI conversations",
+        "source_dir": "recuerd0",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "remember",
+            "path": "skills/remember"
+          }
+        ]
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "mvp-creator",
+        "version": "1.1.0",
+        "description": "Create comprehensive MVP documentation for Rails applications — research reports, business plans, brand guides, technical guides, and Claude setup",
+        "source_dir": "mvp-creator",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "mvp-creator",
+            "path": "skills/mvp-creator"
+          }
+        ]
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "better-stimulus",
+        "version": "1.1.0",
+        "description": "Apply opinionated StimulusJS best practices from betterstimulus.com — patterns for writing, reviewing, and refactoring Stimulus controllers",
+        "source_dir": "better-stimulus",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "better-stimulus",
+            "path": "skills/better-stimulus"
+          }
+        ]
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "spec-driven-development",
+        "version": "1.4.0",
+        "description": "A Rails-focused spec-driven development workflow for building features with AI agents through systematic planning and self-contained specs",
+        "source_dir": "spec-driven-development",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "spec-driven-development",
+            "path": "skills/spec-driven-development"
+          }
+        ],
+        "commands": [
+          {
+            "type": "command",
+            "name": "sdd-discover-standards",
+            "path": "commands/sdd-discover-standards.md"
+          },
+          {
+            "type": "command",
+            "name": "sdd-init",
+            "path": "commands/sdd-init.md"
+          },
+          {
+            "type": "command",
+            "name": "sdd-plan",
+            "path": "commands/sdd-plan.md"
+          },
+          {
+            "type": "command",
+            "name": "sdd-shape",
+            "path": "commands/sdd-shape.md"
+          },
+          {
+            "type": "command",
+            "name": "sdd-status",
+            "path": "commands/sdd-status.md"
+          },
+          {
+            "type": "command",
+            "name": "sdd-tasks",
+            "path": "commands/sdd-tasks.md"
+          }
+        ]
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "rails-security-auditor",
+        "version": "1.0.1",
+        "description": "Audits a Rails application's security configuration and produces a structured, actionable report grounded in Rails 8.0–8.2 defaults",
+        "source_dir": "rails-security-auditor",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code"
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "rails-hotwire-driver",
+        "version": "0.3.0",
+        "description": "Drive a running local Rails dev server from the terminal — CSRF-correct form submits, OTP-from-log login, Turbo Stream inspection, request-id log correlation, and session bridging to a real browser. Optional agent-browser layer adds screenshots, visual regression, Turbo-event/DOM-condition waits, Stimulus introspection, and structural diffs.",
+        "source_dir": "rails-hotwire-driver",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "rails-hotwire-driver",
+            "path": "skills/rails-hotwire-driver"
+          }
+        ]
+      },
+      {
+        "source_id": "rails-claude-code",
+        "name": "hotwire-patterns",
+        "version": "0.1.0",
+        "description": "Deep, internals-informed Hotwire mental models, decision frameworks, and debugging for Rails — Turbo, Morphing, Streams, Cache, broadcasting, Stimulus, Hotwire Native",
+        "source_dir": "hotwire-patterns",
+        "author": "Mario Alberto Chávez",
+        "repository": "https://github.com/maquina-app/rails-claude-code",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "hotwire-patterns",
+            "path": "skills/hotwire-patterns"
+          }
+        ]
+      }
+    ],
+    "added_at": "0001-01-01T00:00:00Z"
+  },
+  {
+    "id": "ap-fixture",
+    "type": "plugin",
+    "origin": "/tmp/ap-fixture",
+    "local_dir": "/Users/mariochavez/Development/maquina/equipr/sandbox/cache/equipr/sources/ap-fixture",
+    "plugins": [
+      {
+        "source_id": "ap-fixture",
+        "name": "env-doctor",
+        "version": "1.0.0",
+        "description": "Diagnose environment issues (AP format fixture)",
+        "source_dir": ".",
+        "author": "Equipr Test",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "env-doctor",
+            "path": "skills/env-doctor"
+          }
+        ],
+        "commands": [
+          {
+            "type": "command",
+            "name": "check",
+            "path": "commands/check.md"
+          }
+        ]
+      }
+    ],
+    "added_at": "0001-01-01T00:00:00Z"
+  }
+]

@@ -3,7 +3,6 @@
 package main
 
 import (
-	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -18,7 +17,6 @@ func newRootCmd() *cobra.Command {
 		Long: "equipr installs skills, commands, and MCP servers from marketplaces\n" +
 			"and Agent Plugins sources into Claude Code, Codex CLI, OpenCode, and Pi.",
 		Version: version,
-		SilenceUsage: true,
 	}
 
 	cmd.AddCommand(
@@ -36,25 +34,25 @@ func newRootCmd() *cobra.Command {
 	return cmd
 }
 
-func notImplemented(name string) *cobra.Command {
+// stubbed returns a command placeholder for a phase not yet implemented.
+func stubbed(name string) *cobra.Command {
 	return &cobra.Command{
 		Use:   name,
 		Short: "not implemented yet",
+		Args:  cobra.ArbitraryArgs,
 		Run: func(cmd *cobra.Command, args []string) {
-			fmt.Fprintf(cmd.OutOrStderr(), "%s: not implemented\n", name)
+			cmd.PrintErrf("%s: not implemented\n", name)
+			os.Exit(1)
 		},
 	}
 }
 
-func newAddCmd() *cobra.Command       { return notImplemented("add") }
-func newListCmd() *cobra.Command      { return notImplemented("list") }
-func newShowCmd() *cobra.Command      { return notImplemented("show") }
-func newInstallCmd() *cobra.Command   { return notImplemented("install") }
-func newUpdateCmd() *cobra.Command    { return notImplemented("update") }
-func newRemoveCmd() *cobra.Command    { return notImplemented("remove") }
-func newUninstallCmd() *cobra.Command { return notImplemented("uninstall") }
-func newDoctorCmd() *cobra.Command    { return notImplemented("doctor") }
-func newStatusCmd() *cobra.Command    { return notImplemented("status") }
+func newInstallCmd() *cobra.Command   { return stubbed("install") }
+func newUpdateCmd() *cobra.Command    { return stubbed("update") }
+func newRemoveCmd() *cobra.Command    { return stubbed("remove") }
+func newUninstallCmd() *cobra.Command { return stubbed("uninstall") }
+func newDoctorCmd() *cobra.Command    { return stubbed("doctor") }
+func newStatusCmd() *cobra.Command    { return stubbed("status") }
 
 func main() {
 	if err := newRootCmd().Execute(); err != nil {

@@ -1,0 +1,51 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/spf13/cobra"
+	"github.com/maquina-app/equipr/internal/model"
+)
+
+func newListCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "list [source-id]",
+		Short: "List added sources, or plugins within a source",
+		Args:  cobra.MaximumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			a := newApp()
+			sources, err := a.allSources()
+			if err != nil {
+				return err
+			}
+			if len(args) == 1 {
+				return runListSource(cmd, sources, args[0])
+			}
+			return runListAll(cmd, sources)
+		},
+	}
+	return cmd
+}
+
+func runListAll(cmd *cobra.Command, sources []*model.Source) error {
+	if len(sources) == 0 {
+		cmd.Println("No sources added. Run `equipr add <origin>` first.")
+		return nil
+	}
+	for _, s := range sources {
+		fmt.Fprintf(cmd.OutOrStderr(), "%s\t%s\t%d plugin(s)\n", s.ID, s.Type, len(s.Plugins))
+	}
+	return nil
+}
+
+func runListSource(cmd *cobra.Command, sources []*model.Source, id string) error {
+	s, err := findSource(sources, id)
+	if err != nil {
+		return err
+	}
+	cmd.Printf("%s (%s)\n", s.ID, s.Type)
+	for _, p := range s.Plugins {
+		cmd.Printf("  %s\t%s\n", p.Name, p.Version)
+	}
+	return nil
+}

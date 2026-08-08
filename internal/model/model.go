@@ -1,0 +1,73 @@
+// Package model defines the core domain types for equipr: sources, plugins,
+// and their components. See docs/equipr-build-brief.md (authoritative spec).
+package model
+
+import "time"
+
+// SourceType distinguishes the two origin formats equipr understands (spec §6).
+type SourceType string
+
+const (
+	// SourceTypeMarketplace is a Claude Code marketplace: a repo whose root
+	// holds .claude-plugin/marketplace.json, with plugins in subdirectories.
+	SourceTypeMarketplace SourceType = "marketplace"
+	// SourceTypePlugin is an Agent Plugins v1 package: a repo whose root holds
+	// plugin.json (per the AP spec, §5.1: manifest at plugin root).
+	SourceTypePlugin SourceType = "plugin"
+)
+
+// Source is a single source of plugins added via `equipr add`.
+type Source struct {
+	ID       string     `json:"id"`        // stable identifier, derived from origin
+	Type     SourceType `json:"type"`      // marketplace | plugin
+	Origin   string     `json:"origin"`    // URL or filesystem path given to add
+	Version  string     `json:"version,omitempty"`
+	LocalDir string     `json:"local_dir"` // local directory the source was fetched to
+	Plugins  []*Plugin  `json:"plugins"`
+	AddedAt  time.Time  `json:"added_at"`
+}
+
+// Plugin is one installable plugin within a Source.
+type Plugin struct {
+	SourceID    string      `json:"source_id"`
+	Name        string      `json:"name"`
+	Version     string      `json:"version"`
+	Description string      `json:"description,omitempty"`
+	// SourceDir is the subdirectory within the source's LocalDir that holds
+	// this plugin's content. "." for an AP (single-plugin) source.
+	SourceDir  string      `json:"source_dir"`
+	Author     string      `json:"author,omitempty"`
+	Repository string      `json:"repository,omitempty"`
+	Skills     []Component `json:"skills,omitempty"`
+	Commands   []Component `json:"commands,omitempty"`
+	MCPServers []MCPEntry  `json:"mcp_servers,omitempty"`
+}
+
+// ComponentType enumerates the component kinds equipr can install.
+type ComponentType string
+
+const (
+	ComponentSkill   ComponentType = "skill"
+	ComponentCommand ComponentType = "command"
+	ComponentMCP     ComponentType = "mcp"
+)
+
+// Component is a single skill or command within a Plugin.
+type Component struct {
+	Type ComponentType `json:"type"`
+	Name string        `json:"name"`
+	// Path is the filesystem path relative to the plugin's SourceDir:
+	//   - skill:  the directory containing SKILL.md
+	//   - command: the .md file, normalized at install time to <name>/SKILL.md
+	Path string `json:"path"`
+}
+
+// MCPEntry is a single MCP server definition from a plugin's mcp.json.
+type MCPEntry struct {
+	Name    string            `json:"name"`
+	Type    string            `json:"type,omitempty"` // "local"|"remote" (opencode); inferred elsewhere
+	Command string            `json:"command,omitempty"`
+	Args    []string          `json:"args,omitempty"`
+	URL     string            `json:"url,omitempty"`
+	Env     map[string]string `json:"env,omitempty"`
+}

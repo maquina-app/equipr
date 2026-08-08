@@ -32,13 +32,13 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 ## Phase 1 — Data model + source add/list
 | Task | Status |
 |------|--------|
-| model types | ⬜ |
-| source type detection + parsing | ⬜ |
-| fetchr git | ⬜ |
-| version cascade | ⬜ |
-| config XDG + sources.json | ⬜ |
-| add/list/list<id>/show | ⬜ |
-| **Phase 1 DoD** | ⬜ |
+| model types | ✅ |
+| source type detection + parsing | ✅ |
+| fetchr git | ✅ |
+| version cascade | ✅ |
+| config XDG + sources.json | ✅ |
+| add/list/list<id>/show | ✅ |
+| **Phase 1 DoD** | ✅ |
 
 ## Phase 2 — Agent detection + skill/command install
 | Task | Status |
@@ -96,4 +96,10 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 
 - **Session 1**: Read build brief + the two provided docs. Created git repo,
   scaffold dirs, moved workflows, renamed docs, wrote AGENTS.md + implementation
-  plan + this plan manager. **Identified blocker B1 (missing equipr-spec.md).**
+  plan + this plan manager. Identified blocker B1 (missing equipr-spec.md).
+- **Session 2**: User confirmed the **build brief is the spec** (no
+  equipr-spec.md). Resolved B1/B2. Implemented **Phase 1**: model, source
+  (marketplace + AP detect/parse), fetchr git, version cascade, config
+  (XDG + sources.json), add/list/show. Verified `add` end-to-end against
+  `maquina-app/rails-claude-code` (marketplace, 10 plugins) and a local AP
+  fixture. Hermetic tests for version/source/config/fetchr. All green with -race.

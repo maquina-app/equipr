@@ -1,0 +1,148 @@
+package source
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/maquina-app/equipr/internal/model"
+)
+
+// writeFile creates a file (and parent dirs) under t.TempDir-ish root.
+func writeFile(t *testing.T, root, rel, content string) {
+	t.Helper()
+	p := filepath.Join(root, rel)
+	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// marketplaceFixture builds a Claude Code marketplace tree.
+func marketplaceFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, root, ".claude-plugin/marketplace.json", `{
+  "name": "test-market",
+  "plugins": [
+    { "name": "alpha", "source": "./alpha", "version": "1.0.0" },
+    { "name": "beta",  "source": "./beta",  "version": "2.0.0" }
+  ]
+}`)
+	writeFile(t, root, "alpha/.claude-plugin/plugin.json", `{
+  "name": "alpha", "version": "1.2.0",
+  "description": "Alpha plugin", "repository": "https://example.com/alpha"
+}`)
+	writeFile(t, root, "alpha/skills/alpha-skill/SKILL.md", "# alpha-skill\n")
+	writeFile(t, root, "alpha/commands/deploy.md", "# deploy\n")
+	writeFile(t, root, "beta/.claude-plugin/plugin.json", `{
+  "name": "beta", "version": "2.0.0"
+}`)
+	return root
+}
+
+// apFixture builds an Agent Plugins v1 package tree.
+func apFixture(t *testing.T) string {
+	t.Helper()
+	root := t.TempDir()
+	writeFile(t, root, "plugin.json", `{
+  "$schema": "https://agent-plugins.org/v1",
+  "name": "solo",
+  "version": "0.9.0",
+  "description": "Single AP plugin",
+  "author": { "name": "Jane", "email": "j@e.dev" }
+}`)
+	writeFile(t, root, "skills/one/SKILL.md", "# one\n")
+	writeFile(t, root, "skills/two/SKILL.md", "# two\n")
+	writeFile(t, root, "mcp.json", `{
+  "mcpServers": { "alpha": { "command": "npx", "args": ["alpha-server"] } }
+}`)
+	return root
+}
+
+func TestDetect(t *testing.T) {
+	mp := marketplaceFixture(t)
+	if typ, err := Detect(mp); err != nil || typ != model.SourceTypeMarketplace {
+		t.Fatalf("marketplace detect = %v, %v", typ, err)
+	}
+	ap := apFixture(t)
+	if typ, err := Detect(ap); err != nil || typ != model.SourceTypePlugin {
+		t.Fatalf("ap detect = %v, %v", typ, err)
+	}
+	empty := t.TempDir()
+	if _, err := Detect(empty); err == nil {
+		t.Fatal("expected error detecting unknown source")
+	}
+}
+
+func TestLoadMarketplace(t *testing.T) {
+	src, err := Load(marketplaceFixture(t), "test-market", "https://example.com/test-market", "sha123")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.Type != model.SourceTypeMarketplace {
+		t.Fatalf("type = %v", src.Type)
+	}
+	if len(src.Plugins) != 2 {
+		t.Fatalf("plugins = %d, want 2", len(src.Plugins))
+	}
+	alpha := src.Plugins[0]
+	if alpha.Name != "alpha" || alpha.Version != "1.2.0" {
+		t.Errorf("alpha = %s %s; want alpha 1.2.0 (plugin.json wins cascade)", alpha.Name, alpha.Version)
+	}
+	if alpha.SourceDir != "alpha" {
+		t.Errorf("alpha SourceDir = %q", alpha.SourceDir)
+	}
+	if len(alpha.Skills) != 1 || alpha.Skills[0].Name != "alpha-skill" {
+		t.Errorf("alpha skills = %+v", alpha.Skills)
+	}
+	if len(alpha.Commands) != 1 || alpha.Commands[0].Name != "deploy" {
+		t.Errorf("alpha commands = %+v", alpha.Commands)
+	}
+	beta := src.Plugins[1]
+	if beta.Version != "2.0.0" {
+		t.Errorf("beta version = %s, want 2.0.0", beta.Version)
+	}
+}
+
+func TestLoadAPPlugin(t *testing.T) {
+	src, err := Load(apFixture(t), "solo", "/tmp/solo", "sha456")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if src.Type != model.SourceTypePlugin {
+		t.Fatalf("type = %v", src.Type)
+	}
+	if len(src.Plugins) != 1 {
+		t.Fatalf("plugins = %d, want 1", len(src.Plugins))
+	}
+	p := src.Plugins[0]
+	if p.Name != "solo" || p.Version != "0.9.0" {
+		t.Errorf("plugin = %s %s", p.Name, p.Version)
+	}
+	if p.SourceDir != "." {
+		t.Errorf("SourceDir = %q, want .", p.SourceDir)
+	}
+	if len(p.Skills) != 2 {
+		t.Errorf("skills = %d, want 2", len(p.Skills))
+	}
+	if len(p.MCPServers) != 1 || p.MCPServers[0].Name != "alpha" {
+		t.Errorf("mcp = %+v", p.MCPServers)
+	}
+}
+
+func TestIDFromOrigin(t *testing.T) {
+	cases := map[string]string{
+		"https://github.com/maquina-app/rails-claude-code": "rails-claude-code",
+		"git@github.com:maquina-app/rails-claude-code.git": "rails-claude-code",
+		"https://github.com/maquina-app/rails-claude-code.git": "rails-claude-code",
+		"/tmp/ap-fixture": "ap-fixture",
+	}
+	for origin, want := range cases {
+		if got := IDFromOrigin(origin); got != want {
+			t.Errorf("IDFromOrigin(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}
