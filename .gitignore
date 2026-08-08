@@ -11,3 +11,4 @@ coverage.*
 # Editor
 .DS_Store
 *.swp
+sandbox/
