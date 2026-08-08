@@ -47,7 +47,6 @@ func stubbed(name string) *cobra.Command {
 	}
 }
 
-func newInstallCmd() *cobra.Command   { return stubbed("install") }
 func newUpdateCmd() *cobra.Command    { return stubbed("update") }
 func newRemoveCmd() *cobra.Command    { return stubbed("remove") }
 func newUninstallCmd() *cobra.Command { return stubbed("uninstall") }

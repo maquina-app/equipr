@@ -1,0 +1,178 @@
+package main
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/maquina-app/equipr/internal/agent"
+	"github.com/maquina-app/equipr/internal/install"
+	"github.com/maquina-app/equipr/internal/model"
+	"github.com/maquina-app/equipr/internal/ui"
+)
+
+type installOptions struct {
+	agents    []string
+	component string
+	mechanism string
+}
+
+func newInstallCmd() *cobra.Command {
+	opts := &installOptions{}
+	cmd := &cobra.Command{
+		Use:   "install <source>/<plugin>[:<component>]",
+		Short: "Install a plugin (or one component) into detected agents",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runInstall(cmd, args[0], opts)
+		},
+	}
+	cmd.Flags().StringSliceVarP(&opts.agents, "agent", "a", nil, "target agent(s) (claude-code, codex, opencode, pi); repeatable")
+	cmd.Flags().StringVarP(&opts.component, "component", "c", "", "install only this component (skill/command name)")
+	cmd.Flags().StringVar(&opts.mechanism, "mechanism", "", "override install mechanism (copy|symlink)")
+	return cmd
+}
+
+func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
+	a := newApp()
+	home := home()
+	if home == "" {
+		return fmt.Errorf("HOME is not set")
+	}
+
+	sid, pid, compName := splitTargetComponent(target)
+	sources, err := a.allSources()
+	if err != nil {
+		return err
+	}
+	src, err := findSource(sources, sid)
+	if err != nil {
+		return err
+	}
+	plugin, err := findPlugin(src, pid)
+	if err != nil {
+		return err
+	}
+	srcDir := filepath.Join(src.LocalDir, plugin.SourceDir)
+	if _, err := os.Stat(srcDir); err != nil {
+		return fmt.Errorf("plugin source dir %s unavailable (run `equipr add %s` to fetch): %w", srcDir, src.Origin, err)
+	}
+
+	// Resolve target agents.
+	detected := agent.Detect(home)
+	if len(detected) == 0 {
+		return fmt.Errorf("no agents detected under %s (create one of %s)", home, strings.Join(agentIDs(agent.All()), ", "))
+	}
+	var targets []*agent.Agent
+	if len(opts.agents) > 0 {
+		targets, err = agent.DetectByIDs(home, toAgentIDs(opts.agents))
+		if err != nil {
+			return err
+		}
+		if len(targets) == 0 {
+			return fmt.Errorf("none of the requested agents are detected under %s", home)
+		}
+	} else {
+		targets, err = ui.SelectAgents(detected)
+		if err != nil {
+			return err
+		}
+		if len(targets) == 0 {
+			return fmt.Errorf("no agents selected")
+		}
+	}
+
+	// Apply --mechanism override if given (spec §10.2: explicit override flag).
+	if opts.mechanism != "" {
+		m := agent.Mechanism(opts.mechanism)
+		if m != agent.MechanismCopy && m != agent.MechanismSymlink {
+			return fmt.Errorf("invalid --mechanism %q (want copy|symlink)", opts.mechanism)
+		}
+		for _, t := range targets {
+			t.Mechanism = m
+		}
+	}
+
+	// Resolve components to install.
+	components, err := resolveComponents(cmd, plugin, compName)
+	if err != nil {
+		return err
+	}
+	if len(components) == 0 {
+		return fmt.Errorf("plugin %q has no installable skill/command components", pid)
+	}
+
+	res, err := install.Run(install.Params{
+		Home:       home,
+		State:      a.installs,
+		Agents:     targets,
+		Components: components,
+		SourceID:   src.ID,
+		Plugin:     plugin,
+		SourceDir:  srcDir,
+	})
+	if err != nil {
+		return err
+	}
+
+	cmd.Printf("Installed %d component(s) into %d agent(s):\n", len(components), len(targets))
+	seen := map[string]bool{}
+	for _, r := range res.Records {
+		key := r.Agent + "/" + r.Component
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		cmd.Printf("  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
+	}
+	return nil
+}
+
+// resolveComponents picks which components to install. If compName is given it
+// must name a skill or command; otherwise the user is prompted.
+func resolveComponents(cmd *cobra.Command, plugin *model.Plugin, compName string) ([]model.Component, error) {
+	if compName != "" {
+		for _, c := range plugin.Skills {
+			if c.Name == compName {
+				return []model.Component{c}, nil
+			}
+		}
+		for _, c := range plugin.Commands {
+			if c.Name == compName {
+				return []model.Component{c}, nil
+			}
+		}
+		return nil, fmt.Errorf("no skill or command named %q in plugin %q", compName, plugin.Name)
+	}
+	return ui.SelectComponents(plugin)
+}
+
+// splitTargetComponent splits "source/plugin:component".
+func splitTargetComponent(target string) (source, plugin, component string) {
+	source, rest := splitTarget(target) // source/plugin
+	plugin = rest
+	if i := strings.IndexByte(rest, ':'); i >= 0 {
+		plugin = rest[:i]
+		component = rest[i+1:]
+	}
+	return source, plugin, component
+}
+
+func agentIDs(agents []*agent.Agent) []string {
+	out := make([]string, 0, len(agents))
+	for _, a := range agents {
+		out = append(out, string(a.ID))
+	}
+	return out
+}
+
+func toAgentIDs(in []string) []agent.ID {
+	out := make([]agent.ID, 0, len(in))
+	for _, s := range in {
+		out = append(out, agent.ID(s))
+	}
+	return out
+}

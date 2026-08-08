@@ -43,13 +43,13 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 ## Phase 2 — Agent detection + skill/command install
 | Task | Status |
 |------|--------|
-| agent detection + path/format | ⬜ |
-| skill install (copy/symlink policy) | ⬜ |
-| command → SKILL.md normalization | ⬜ |
-| ui multi-select | ⬜ |
-| state installs.json + flock | ⬜ |
-| install <source>/<plugin>[:<component>] | ⬜ |
-| **Phase 2 DoD** | ⬜ |
+| agent detection + path/format | ✅ |
+| skill install (copy/symlink policy) | ✅ |
+| command → SKILL.md normalization | ✅ |
+| ui multi-select | ✅ |
+| state installs.json + flock | ✅ |
+| install <source>/<plugin>[:<component>] | ✅ |
+| **Phase 2 DoD** | ✅ |
 
 ## Phase 3 — MCP server install
 | Task | Status |
