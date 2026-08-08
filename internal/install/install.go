@@ -131,12 +131,20 @@ func recordID(sourceID, plugin string, ins *agent.Installed) string {
 }
 
 // hashOf computes a content hash of the installed source (dir or file) so
-// updates can detect local modifications (spec §10.3).
+// updates can detect local modifications (spec §10.3). A symlink is resolved
+// first so a symlinked skill directory hashes the content it points at.
 func hashOf(path string) string {
 	h := sha256.New()
 	info, err := os.Lstat(path)
 	if err != nil {
 		return ""
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return ""
+		}
+		return hashOf(resolved)
 	}
 	if info.IsDir() {
 		filepath.Walk(path, func(p string, fi os.FileInfo, err error) error {

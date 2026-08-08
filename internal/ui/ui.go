@@ -87,3 +87,19 @@ func SelectComponents(plugin *model.Plugin) ([]model.Component, error) {
 	}
 	return out, nil
 }
+
+// ConfirmOverwrite asks the user whether to overwrite a locally-modified
+// installed target (spec §10.3 --on-conflict=prompt). Returns true to overwrite.
+func ConfirmOverwrite(label string) (bool, error) {
+	var confirmed bool
+	c := huh.NewConfirm().
+		Title("Overwrite locally-modified file?").
+		Value(&confirmed)
+	if label != "" {
+		c = c.Description(label)
+	}
+	if err := c.Run(); err != nil {
+		return false, err
+	}
+	return confirmed, nil
+}

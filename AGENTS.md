@@ -80,6 +80,38 @@ internal/ui         # huh-based prompts
   reasonable choices, implement them, and flag the decision in AGENTS.md + the
   commit. The two other docs were renamed to the brief's filenames
   (`agent-locations.md`, `ap-vs-marketplace.md`).
+- `[RESOLVED 2026-08 Phase 4]` **§11's exact "six update steps" are not spelled
+  out anywhere** (no equipr-spec.md). I reconstructed them as: 1 lock → 2 load
+  records+sources → 3 lazy re-fetch (only sources with records; marketplace
+  git-pull, AP local dirs re-scanned or git-pulled if they are repos) → 4 reload
+  metadata + §10.3 conflict check → 5 auto re-apply every recorded component
+  (no separate apply step) → 6 persist, unless `--dry-run`. Flagged; not
+  relitigated.
+- `[RESOLVED Phase 4]` **`--dry-run` still performs the lazy source re-fetch**
+  (it git-pulls the equipr-owned cache clone so it can report "would update
+  v1→v2") but writes nothing to installs.json / sources.json / agent skills /
+  agent configs and never prompts. `equipr status` is fully read-only (never
+  fetches, never writes). This is the pragmatic reading of the brief's "report
+  without touching anything"; flagged.
+- `[RESOLVED Phase 4]` **Conflict detection is mechanism-aware.** For copy
+  (claude-code/codex) compare hash(installed target) vs record.Hash (§10.3). For
+  symlink (opencode/pi) the target IS the source, so its content changes whenever
+  the source updates — a content-hash compare would false-positive on every
+  update. A symlink target is instead considered locally-modified only when the
+  user detached it (replaced the symlink with a real dir/file).
+- `[RESOLVED Phase 4]` **`hashOf` must resolve symlinks before hashing.**
+  os.Lstat reports a symlink as "not a dir", so hashing a symlinked skill dir
+  read it as an empty file. `hashOf` now follows the symlink (EvalSymlinks) and
+  recurses.
+- `[RESOLVED Phase 4]` **MCP records are not conflict-checked on update.**
+  Re-applying an MCP server is a targeted single-key merge (only touches our
+  key); a whole-file hash compare would false-positive on unrelated config
+  edits. So MCP components re-merge idempotently without a conflict prompt.
+  `status` reports MCP as ok/missing by checking the config file still contains
+  the server name (advisory text check).
+- `[RESOLVED Phase 4]` **Components removed upstream become `obsolete`**: update
+  drops their install record and reports it, but leaves any installed files in
+  place (cleanup is `uninstall`/`doctor`, Phase 5).
 
 ## Spec detail recovered from the build brief (source of truth)
 
@@ -129,37 +161,56 @@ tree clean between phases.
 
 ---
 
-## HANDOFF — continue from Phase 4 (update propagation)
+## HANDOFF — continue from Phase 5 (remove/uninstall/doctor + conflicts)
 
 **Where we are (all committed, `go vet`/`go test -race` green):** Phases 0
 (scaffold), 1 (model/source/fetchr/version/config + add/list/show), 2
-(agent/skill-command install/state/ui/install orchestration), and 3 (MCP server
-install via `internal/mcpmerge` + per-agent `agent.InstallMCP`) are DONE.
+(agent/skill-command install/state/ui/install orchestration), 3 (MCP server
+install via `internal/mcpmerge` + per-agent `agent.InstallMCP`), and **4 (update
+propagation)** are DONE. Phase 4 added `install.Update` (six §11 steps),
+`install.Status` (read-only), CLI `equipr update` (`--dry-run`,
+`--on-conflict=prompt|overwrite|skip|fail`) and `equipr status`, and
+`ui.ConfirmOverwrite`. See PLAN.md session log + AGENTS.md gotchas for the
+decisions flagged.
 
 **How to verify current state:**
 ```
 go build ./... && go vet ./... && go test ./... -race -count=1
 ```
-Sanity check end-to-end (fake $HOME):
+Sanity check end-to-end (fake $HOME, local AP git fixture):
 ```
-# local AP fixture with mcp.json (must be a git repo; `add` clones)
+# fixture must be a git repo (`add` clones it)
+git init -b main sandbox/fixture
+printf '{"name":"demo","version":"1.0.0"}' > sandbox/fixture/plugin.json
+mkdir -p sandbox/fixture/skills/demo && printf '# demo\nv1\n' > sandbox/fixture/skills/demo/SKILL.md
+(cd sandbox/fixture && git add -A && git -c user.email=t@e.dev -c user.name=t commit -qm v1)
 rm -rf sandbox/home sandbox/config sandbox/state sandbox/cache
 mkdir -p sandbox/home/.claude sandbox/home/.codex sandbox/home/.config/opencode sandbox/home/.pi/agent
-HOME=$PWD/sandbox/home XDG_CONFIG_HOME=$PWD/sandbox/config XDG_STATE_HOME=$PWD/sandbox/state XDG_CACHE_HOME=$PWD/sandbox/cache \
-  go run ./cmd/equipr add https://github.com/maquina-app/rails-claude-code
-HOME=$PWD/sandbox/home ... go run ./cmd/equipr install <src>/<plugin>:<mcpname> -a claude-code -a codex -a opencode -a pi
+export HOME=$PWD/sandbox/home XDG_CONFIG_HOME=$PWD/sandbox/config \
+       XDG_STATE_HOME=$PWD/sandbox/state XDG_CACHE_HOME=$PWD/sandbox/cache
+./equipr add $PWD/sandbox/fixture
+./equipr install fixture/demo:demo -a claude-code -a pi
+./equipr status
+# bump fixture to 2.0.0, commit, then:
+./equipr update --dry-run   # reports would-update, writes nothing
+./equipr update             # re-applies everywhere
+./equipr status
 ```
 
-**Next: Phase 4 — update propagation.** See docs/IMPLEMENTATION_PLAN.md. Key
-inputs already in place: install records carry a content `Hash` (for §10.3
-local-modification conflict checks); `agent.Installed` + `agent.InstallSkill` /
-`InstallCommand` / `InstallMCP` are reusable for re-apply; `state.Store` + lock
-for the manifest; `fetchr` for lazy re-fetch of marketplace sources.
+**Next: Phase 5 — remove/uninstall/doctor + conflict handling polish.** See
+docs/IMPLEMENTATION_PLAN.md. `install.Run`/`Update` already filter/keep records;
+`--on-conflict` across install+update is partially wired (install always
+overwrites; update handles prompt/overwrite/skip/fail). `doctor` needs
+broken-symlink / vanished-config-dir / orphaned-record detection (§13); `remove`
+and `uninstall` need `--purge` semantics.
 
 **Key decisions made so far (don't relitigate unless asked):** module path
 `github.com/maquina-app/equipr`; build brief is the spec (no equipr-spec.md);
 agent detection = config-dir existence under $HOME; `sandbox/` is gitignored;
-installs.json under state dir; records carry content hash for Phase 4 conflicts;
-MCP mechanism is a new `config` mechanism (not copy/symlink); sjson inserts a
-new JSON key compactly (`  ,"name":{...}`) which is valid and preserves all
-unrelated bytes — the touched region is not reformatted.
+installs.json under state dir; records carry content hash for conflicts; MCP
+mechanism is a new `config` mechanism; sjson inserts new JSON keys compactly
+(valid, unrelated bytes preserved); update = six steps (reconstructed, flagged);
+`--dry-run` re-fetches cache but writes nothing; conflict detection is
+mechanism-aware (copy=hash, symlink=detached); MCP records skip the conflict
+prompt; upstream-removed components become `obsolete` (record dropped, files
+left for Phase 5).

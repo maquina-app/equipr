@@ -63,12 +63,12 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 ## Phase 4 — Update propagation
 | Task | Status |
 |------|--------|
-| update six steps | ⬜ |
-| lazy re-fetch | ⬜ |
-| conflict hash check | ⬜ |
-| auto re-apply | ⬜ |
-| dry-run / status | ⬜ |
-| **Phase 4 DoD** | ⬜ |
+| update six steps | ✅ |
+| lazy re-fetch | ✅ |
+| conflict hash check | ✅ |
+| auto re-apply | ✅ |
+| dry-run / status | ✅ |
+| **Phase 4 DoD** | ✅ |
 
 ## Phase 5 — Remove/uninstall/doctor + conflicts
 | Task | Status |
@@ -123,3 +123,17 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
     unrelated bytes — matches the brief's requirement; the touched region is
     not reformatted. TOML replace preserves the blank line separating a table
     from the next header.
+- **Session 4**: Implemented **Phase 4** (update propagation): `install.Update`
+  (six §11 steps: lock → load → lazy re-fetch sources that have records →
+  reload metadata + §10.3 conflict check → auto re-apply every recorded
+  component → persist, unless `--dry-run`), `install.Status` (read-only
+  ok/modified/missing per record), CLI `equipr update` (`--dry-run`,
+  `--on-conflict=prompt|overwrite|skip|fail`) + `equipr status`, and
+  `ui.ConfirmOverwrite` prompt. Fixed `hashOf` to resolve symlinks before
+  hashing (symlinked skill dirs were hashing as empty files). Made conflict
+  detection mechanism-aware (copy = hash compare; symlink = target detached
+  from source). Tests: version-bump re-apply everywhere, conflict prompt
+  accept/decline, `--on-conflict=fail`, dry-run mutates nothing, status states.
+  Verified end-to-end against a local AP git fixture (add → install into
+  claude+pi → bump → dry-run → update → status → conflict policies). All green
+  with -race.
