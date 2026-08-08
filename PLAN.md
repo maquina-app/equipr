@@ -90,6 +90,17 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 | every command tested | ✅ |
 | **Phase 6 DoD** | ✅ |
 
+## Phase 7 — npm + archive sourcing (spec §8 remainder)
+| Task | Status |
+|------|--------|
+| origin-kind detection (git/npm/archive) | ✅ |
+| fetchr NpmPack (shell out to npm pack) | ✅ |
+| fetchr ArchiveDownload (zip/tar.gz, stdlib) | ✅ |
+| wrapper-dir stripping (package/ etc.) | ✅ |
+| wire into add + update lazy re-fetch | ✅ |
+| hermetic tests (no network) | ✅ |
+| **Phase 7 DoD** | ✅ |
+
 ---
 
 ## Session log
@@ -167,3 +178,19 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
   plus a DoD check that all 9 commands exist with help text and exit-code mapping
   tests. Verified end-to-end (`--json` shapes, exit 2/3/4/5, `--yes` overwrite).
   All green with -race.
+- **Session 7**: Implemented **Phase 7** (npm + archive sourcing, the §8
+  remainder deferred since Phase 1). Added `model.OriginKind` (`git`/`npm`/`archive`)
+  + `Source.Kind`, `source.DetectOrigin` (§6.2 origin classification: explicit
+  `npm:` prefix, archive by URL extension, git by URL/git@/.git or existing repo/AP
+  dir, local `package.json`-only dirs pack via npm, bare names are npm),
+  `fetchr.NpmPack` (shell out to `npm pack --json`, extract tarball) +
+  `fetchr.ArchiveDownload` (stdlib `net/http` + `archive/zip`/`archive/tar`/`gzip`)
+  + `fetchr.Fetch` dispatch, wrapper-dir stripping (single common top dir like
+  npm's `package/` or a `pkg-1.0.0/` release wrapper). Wired into `add` (via
+  `DetectOrigin` + `Fetch`) and `update`'s lazy re-fetch (`refetchSource` keys on
+  `Kind`). `IDFromOrigin` now strips `.zip`/`.tar.gz`/`.tgz` for clean IDs.
+  Failure leaves dest untouched so a failed re-fetch falls back to existing
+  content. Tests: origin detection, archive download (httptest, no network),
+  npm pack (local dir pack; skipped if npm absent), cmd `add` for archive + npm,
+  IDFromOrigin extensions. Verified e2e: add+install from a local npm package
+  dir and a served zip. All green with -race.

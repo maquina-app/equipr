@@ -169,6 +169,35 @@ internal/ui         # huh-based prompts
   root sets `SilenceErrors`/`SilenceUsage` so `main` prints once and can exit
   with the mapped code.
 
+## Phase 7 decisions (flagged — see HANDOFF.md for detail)
+
+- `[RESOLVED Phase 7]` **`add` now accepts npm and archive origins** (the §8
+  fetch methods deferred since Phase 1). `model.OriginKind` (`git`/`npm`/`archive`)
+  + `Source.Kind` (persisted; empty = legacy git). `source.DetectOrigin` classifies
+  §6.2 origins by heuristic (documented in README): explicit `npm:` prefix → npm;
+  `.zip`/`.tar.gz`/`.tgz` URL → archive; `://`, `git@`, `.git` → git; an existing
+  dir is git unless it has `package.json` and no `.git` (→ npm); a bare name is npm.
+  `IDFromOrigin` strips `.zip`/`.tar.gz`/`.tgz` so IDs stay clean (`pkg-1.0.0.zip`
+  → `pkg-1.0.0`).
+- `[RESOLVED Phase 7]` **npm fetch** shells out to `npm pack <spec> --json
+  --pack-destination <tmp>`, parses `filename` from the JSON array, and extracts
+  the tarball (a leading `npm:` is stripped before passing to npm). A local package
+  dir (`package.json`, no `.git`) is classified npm and packed with `npm pack
+  <dir>` — no network. Version comes from the manifest cascade (git SHA is "" for
+  npm/archive).
+- `[RESOLVED Phase 7]` **archive fetch** uses only stdlib (`net/http` +
+  `archive/zip`/`archive/tar` + `compress/gzip`), dispatching on URL extension.
+  Both extractors strip a single common top-level directory (npm's `package/` or
+  a `pkg-1.0.0/` release wrapper) via a `stripPrefix` heuristic; tar.gz entries
+  are buffered in memory first so the prefix can be computed from the streaming
+  tar reader (fine — plugin archives are small).
+- `[RESOLVED Phase 7]` **Failed re-fetch leaves the cache untouched**: npm/archive
+  download to a temp first and only reset `dest` right before extraction, so a
+  failed `update` re-fetch falls back to the existing content instead of wiping it.
+- `[RESOLVED Phase 7]` `update`'s `refetchSource` now keys on `src.Kind` first
+  (npm/archive re-fetch from origin), then falls back to the existing
+  git-based marketplace/plugin logic for `Kind == ""` (legacy sources).
+
 - `[RESOLVED Phase 6]` **Never `find /` or grep the whole disk** to locate module
   sources or anything else. Resolve the module cache once with `go env GOMODCACHE`
   and read under that path only (e.g. `$GOMODCACHE/github.com/adrg/xdg@v0.5.3/`).
@@ -230,16 +259,15 @@ tree clean between phases.
 
 ---
 
-## HANDOFF — Phase 6 complete (project feature-complete)
+## HANDOFF — Phases 0–7 complete (all §8 fetch methods implemented)
 
-**Where we are (all committed, `go vet`/`go test -race` green):** Phases 0–6 are
-DONE. Phase 6 (scripting/polish) added `--json` on list/show/status/doctor,
-documented exit codes (§14) via `internal/errcode` sentinels + `cmd/equipr/exitcode.go`
-(`doctor` now exits 5 on issues), a global `--yes`/`-y`, a real README, `--help`
-reconciliation, and the first `cmd/equipr` tests covering every one of the 9
-commands (plus a DoD check that all 9 commands exist with help text). The
-unused `stubbed()` helper was removed. See PLAN.md session log + AGENTS.md Phase 6
-decisions for detail.
+**Where we are (all committed, `go vet`/`go test -race` green):** Phases 0–7 are
+DONE. Phase 7 implemented the two fetch methods the brief's §8 listed but Phase 1
+deferred: **npm** (`fetchr.NpmPack`, shell out to `npm pack`) and **archive**
+(`fetchr.ArchiveDownload`, stdlib zip/tar.gz). `add` now classifies origins
+(`source.DetectOrigin` → `model.OriginKind`) and fetches via a unified
+`fetchr.Fetch`; `update`'s lazy re-fetch keys on `Kind`. See PLAN.md session log
++ AGENTS.md Phase 7 decisions.
 
 **How to verify current state:**
 ```

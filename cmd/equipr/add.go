@@ -1,7 +1,6 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 
 	"github.com/spf13/cobra"
@@ -29,24 +28,13 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	}
 
 	id := source.IDFromOrigin(origin)
-	// Re-add of an existing source is treated as a refresh (Phase 4 update
-	// covers propagation; here we simply re-fetch and replace metadata).
 	dest := filepath.Join(a.paths.CacheDir, "sources", id)
 
+	// Classify the origin (git / npm / archive) and fetch it (spec §8). Re-add
+	// of an existing source refreshes: git pulls, npm/archive re-fetch.
+	kind := source.DetectOrigin(origin)
 	cmd.Println("Fetching", origin)
-	if _, err := os.Stat(dest); err == nil {
-		// already cloned → pull to refresh
-		sha, err := fetchr.GitPull(dest)
-		if err != nil {
-			return err
-		}
-		_ = sha
-	} else {
-		if _, err := fetchr.GitClone(origin, dest); err != nil {
-			return err
-		}
-	}
-	sha, err := fetchr.GitHeadSHA(dest)
+	sha, err := fetchr.Fetch(kind, origin, dest)
 	if err != nil {
 		return err
 	}
@@ -65,7 +53,7 @@ func runAdd(cmd *cobra.Command, origin string) error {
 		return err
 	}
 
-	cmd.Printf("Added %s (%s) with %d plugin(s)\n", src.ID, src.Type, len(src.Plugins))
+	cmd.Printf("Added %s (%s, fetched via %s) with %d plugin(s)\n", src.ID, src.Type, src.Kind, len(src.Plugins))
 	for _, p := range src.Plugins {
 		cmd.Printf("  - %s %s\n", p.Name, p.Version)
 	}

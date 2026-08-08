@@ -139,10 +139,53 @@ func TestIDFromOrigin(t *testing.T) {
 		"git@github.com:maquina-app/rails-claude-code.git": "rails-claude-code",
 		"https://github.com/maquina-app/rails-claude-code.git": "rails-claude-code",
 		"/tmp/ap-fixture": "ap-fixture",
+		"https://example.com/pkg-1.0.0.zip":                "pkg-1.0.0",
+		"https://example.com/pkg-1.0.0.tar.gz":            "pkg-1.0.0",
 	}
 	for origin, want := range cases {
 		if got := IDFromOrigin(origin); got != want {
 			t.Errorf("IDFromOrigin(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}
+
+func TestDetectOrigin(t *testing.T) {
+	// an existing dir/path is treated as git.
+	localDir := apFixture(t)
+	cases := map[string]model.OriginKind{
+		"https://github.com/a/b":                  model.OriginGit,
+		"git@github.com:a/b.git":                  model.OriginGit,
+		"https://github.com/a/b.git":              model.OriginGit,
+		localDir:                                    model.OriginGit,
+		"npm:some-pkg":                            model.OriginNPM,
+		"npm:@scope/pkg@1.2.3":                    model.OriginNPM,
+		"some-pkg":                                model.OriginNPM,
+		"some-pkg@1.2.3":                          model.OriginNPM,
+		"@scope/pkg":                              model.OriginNPM,
+		"https://example.com/plug.zip":            model.OriginArchive,
+		"https://example.com/plug.tar.gz":         model.OriginArchive,
+		"https://example.com/plug.tgz":            model.OriginArchive,
+	}
+	for origin, want := range cases {
+		if got := DetectOrigin(origin); got != want {
+			t.Errorf("DetectOrigin(%q) = %q, want %q", origin, got, want)
+		}
+	}
+}
+
+func TestLoadSetsKind(t *testing.T) {
+	dir := apFixture(t)
+	for origin, want := range map[string]model.OriginKind{
+		dir:                     model.OriginGit,
+		"some-pkg":             model.OriginNPM,
+		"https://e.com/p.zip":  model.OriginArchive,
+	} {
+		src, err := Load(dir, "id", origin, "")
+		if err != nil {
+			t.Fatalf("Load(%q): %v", origin, err)
+		}
+		if src.Kind != want {
+			t.Errorf("Load kind for %q = %q, want %q", origin, src.Kind, want)
 		}
 	}
 }

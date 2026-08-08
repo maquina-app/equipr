@@ -340,27 +340,41 @@ func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plu
 
 // refetchSource lazily refreshes one source. Marketplace sources are git-pulled
 // (or cloned if the cache dir was removed). AP sources are re-scanned from
-// their local dir; if that dir is itself a git repo it is pulled too. Returns
-// the current git SHA ("" when none is available).
+// their local dir; if that dir is itself a git repo it is pulled too. npm and
+// archive sources are re-fetched from their origin. Returns the current git SHA
+// ("" when none is available).
 func refetchSource(src *model.Source) (string, error) {
-	switch src.Type {
-	case model.SourceTypeMarketplace:
-		if !pathExists(src.LocalDir) {
-			return fetchr.GitClone(src.Origin, src.LocalDir)
-		}
-		return fetchr.GitPull(src.LocalDir)
-	case model.SourceTypePlugin:
-		if pathExists(src.LocalDir) && isGitRepo(src.LocalDir) {
-			return fetchr.GitPull(src.LocalDir)
-		}
-		if pathExists(src.LocalDir) {
-			if sha, err := fetchr.GitHeadSHA(src.LocalDir); err == nil {
-				return sha, nil
-			}
+	switch src.Kind {
+	case model.OriginNPM:
+		if err := fetchr.NpmPack(src.Origin, src.LocalDir); err != nil {
+			return "", err
 		}
 		return "", nil
-	default:
-		return "", fmt.Errorf("unsupported source type %q", src.Type)
+	case model.OriginArchive:
+		if err := fetchr.ArchiveDownload(src.Origin, src.LocalDir); err != nil {
+			return "", err
+		}
+		return "", nil
+	default: // git-backed sources (marketplace or AP repo/dir)
+		switch src.Type {
+		case model.SourceTypeMarketplace:
+			if !pathExists(src.LocalDir) {
+				return fetchr.GitClone(src.Origin, src.LocalDir)
+			}
+			return fetchr.GitPull(src.LocalDir)
+		case model.SourceTypePlugin:
+			if pathExists(src.LocalDir) && isGitRepo(src.LocalDir) {
+				return fetchr.GitPull(src.LocalDir)
+			}
+			if pathExists(src.LocalDir) {
+				if sha, err := fetchr.GitHeadSHA(src.LocalDir); err == nil {
+					return sha, nil
+				}
+			}
+			return "", nil
+		default:
+			return "", fmt.Errorf("unsupported source type %q", src.Type)
+		}
 	}
 }
 

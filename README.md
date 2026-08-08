@@ -47,16 +47,30 @@ equipr status                             report every recorded install
 Add a source and inspect it:
 
 ```sh
-# a marketplace repo
+# a marketplace repo (git)
 equipr add https://github.com/maquina-app/rails-claude-code
 
-# an Agent Plugins repo (local path or git URL)
+# an Agent Plugins repo (git) — local path or URL
 equipr add ./path/to/ap-repo
+
+# an npm package (fetched via `npm pack`)
+equipr add some-package
+#   or an explicit npm spec / a local package dir
+#   (a local dir with package.json and no .git is auto-detected as npm)
+equipr add npm:@scope/plugin@1.2.3
+
+# an archive URL (zip / tar.gz / tgz, extracted from its single top-level dir)
+equipr add https://example.com/releases/plugin-1.0.0.zip
 
 equipr list                 # tab-separated sources
 equipr list rails-claude-code   # plugins in a source
 equipr show rails-claude-code/my-plugin
 ```
+
+Origin detection (spec §6.2/§8): an explicit `npm:` prefix is npm; a URL ending
+in `.zip`/`.tar.gz`/`.tgz` is an archive; a git URL / `git@` / `.git` / an
+existing git repo is git; an existing dir with `package.json` and no `.git` is an
+npm package; anything else is an npm package name.
 
 Install into all detected agents:
 

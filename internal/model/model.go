@@ -16,11 +16,27 @@ const (
 	SourceTypePlugin SourceType = "plugin"
 )
 
+// OriginKind distinguishes how a source is fetched (spec §8): by git, by `npm
+// pack`, or by downloading an archive. It is independent of SourceType (the
+// on-disk manifest format).
+type OriginKind string
+
+const (
+	// OriginGit is a git repository (https/git URL, scp-style, or a local dir).
+	OriginGit OriginKind = "git"
+	// OriginNPM is an npm package spec (name, name@version, @scope/pkg), fetched
+	// via `npm pack`.
+	OriginNPM OriginKind = "npm"
+	// OriginArchive is a zip/tar.gz archive URL, fetched over HTTP and extracted.
+	OriginArchive OriginKind = "archive"
+)
+
 // Source is a single source of plugins added via `equipr add`.
 type Source struct {
 	ID       string     `json:"id"`        // stable identifier, derived from origin
 	Type     SourceType `json:"type"`      // marketplace | plugin
 	Origin   string     `json:"origin"`    // URL or filesystem path given to add
+	Kind     OriginKind `json:"kind,omitempty"` // how the origin is fetched (git|npm|archive)
 	Version  string     `json:"version,omitempty"`
 	LocalDir string     `json:"local_dir"` // local directory the source was fetched to
 	Plugins  []*Plugin  `json:"plugins"`

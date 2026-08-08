@@ -1,9 +1,13 @@
 package main
 
 import (
+	"archive/zip"
 	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -429,6 +433,77 @@ func TestDoctorCommand(t *testing.T) {
 	}
 	if _, err := execute(t, "doctor"); err != nil {
 		t.Errorf("clean doctor should exit 0, got %v (code %d)", err, exitCodeFor(err))
+	}
+}
+
+func TestAddArchiveCommand(t *testing.T) {
+	fakeEnv(t)
+
+	// Build a zip wrapping a single "pkg-1.0.0/" root holding an AP plugin.
+	zipPath := filepath.Join(t.TempDir(), "pkg-1.0.0.zip")
+	zf, err := os.Create(zipPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	zw := zip.NewWriter(zf)
+	for rel, content := range map[string]string{
+		"plugin.json":          `{"name":"demo","version":"1.0.0"}`,
+		"skills/demo/SKILL.md": "# demo\nv1\n",
+	} {
+		w, err := zw.Create("pkg-1.0.0/" + rel)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(content)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zw.Close()
+	zf.Close()
+
+	srv := httptest.NewServer(http.FileServer(http.Dir(filepath.Dir(zipPath))))
+	defer srv.Close()
+
+	out, err := execute(t, "add", srv.URL+"/pkg-1.0.0.zip")
+	if err != nil {
+		t.Fatalf("add archive: %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "fetched via archive") {
+		t.Errorf("add archive output: %s", out)
+	}
+	sources := readSources(t)
+	if len(sources) != 1 || sources[0].Kind != model.OriginArchive || len(sources[0].Plugins) != 1 {
+		t.Fatalf("sources after archive add = %+v", sources)
+	}
+}
+
+func TestAddNpmCommand(t *testing.T) {
+	if _, err := exec.LookPath("npm"); err != nil {
+		t.Skip("npm not installed; skipping")
+	}
+	fakeEnv(t)
+
+	pkg := t.TempDir()
+	for rel, content := range map[string]string{
+		"package.json":         `{"name":"demo","version":"1.0.0"}`,
+		"plugin.json":          `{"name":"demo","version":"1.0.0"}`,
+		"skills/demo/SKILL.md": "# demo\nv1\n",
+	} {
+		p := filepath.Join(pkg, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(content), 0o644)
+	}
+
+	out, err := execute(t, "add", pkg)
+	if err != nil {
+		t.Fatalf("add npm(local): %v\n%s", err, out)
+	}
+	if !strings.Contains(out, "fetched via npm") {
+		t.Errorf("add npm output: %s", out)
+	}
+	sources := readSources(t)
+	if len(sources) != 1 || sources[0].Kind != model.OriginNPM || len(sources[0].Plugins) != 1 {
+		t.Fatalf("sources after npm add = %+v", sources)
 	}
 }
 

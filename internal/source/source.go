@@ -32,6 +32,10 @@ func IDFromOrigin(origin string) string {
 		origin = origin[i+1:]
 	}
 	origin = strings.TrimSuffix(origin, ".git")
+	// Strip common archive extensions so IDs stay clean (e.g. pkg-1.0.0.zip).
+	for _, ext := range []string{".zip", ".tar.gz", ".tgz"} {
+		origin = strings.TrimSuffix(origin, ext)
+	}
 	origin = idInvalid.ReplaceAllString(origin, "-")
 	return strings.Trim(origin, "-.")
 }
@@ -75,6 +79,42 @@ func Detect(dir string) (model.SourceType, error) {
 	return "", fmt.Errorf("cannot detect source type for %q: no .claude-plugin/marketplace.json and no plugin.json found", dir)
 }
 
+// DetectOrigin classifies an add-origin (spec §6.2 / §8) as git, npm, or
+// archive so `equipr add` and `update` know how to fetch it. Detection is a
+// best-effort heuristic, documented in README:
+//   - explicit npm:    prefix, archive: by URL extension
+//   - git remote URL:  has ://, git@ prefix, or .git suffix
+//   - existing path:   git if it's a git repo or a local AP dir; npm (packed via
+//                      npm) if it's a package dir (package.json, no .git)
+//   - anything else:   an npm package name (@scope/pkg, pkg, pkg@version)
+func DetectOrigin(origin string) model.OriginKind {
+	o := strings.TrimSpace(origin)
+	if strings.HasPrefix(o, "npm:") {
+		return model.OriginNPM
+	}
+	lower := strings.ToLower(o)
+	if strings.HasSuffix(lower, ".zip") || strings.HasSuffix(lower, ".tar.gz") || strings.HasSuffix(lower, ".tgz") {
+		return model.OriginArchive
+	}
+	if strings.Contains(o, "://") || strings.HasPrefix(o, "git@") || strings.HasSuffix(lower, ".git") {
+		return model.OriginGit
+	}
+	if fi, err := os.Stat(o); err == nil {
+		// A local package dir (package.json, not a git repo) is packed via npm.
+		if fi.IsDir() && !hasPath(o, ".git") && hasPath(o, "package.json") {
+			return model.OriginNPM
+		}
+		return model.OriginGit
+	}
+	return model.OriginNPM
+}
+
+// hasPath reports whether sub exists beneath dir.
+func hasPath(dir, sub string) bool {
+	_, err := os.Stat(filepath.Join(dir, sub))
+	return err == nil
+}
+
 // Load parses a local directory into a model.Source. id and origin are carried
 // through verbatim; gitSHA is used as a fallback version candidate.
 func Load(dir, id, origin, gitSHA string) (*model.Source, error) {
@@ -87,6 +127,7 @@ func Load(dir, id, origin, gitSHA string) (*model.Source, error) {
 		ID:       id,
 		Type:     typ,
 		Origin:   origin,
+		Kind:     DetectOrigin(origin),
 		LocalDir: dir,
 	}
 

@@ -12,7 +12,7 @@ Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
 
 ## Where we are
 
-**Phases 0–6 are DONE and committed** (working tree clean, `go vet` /
+**Phases 0–7 are DONE and committed** (working tree clean, `go vet` /
 `go test ./... -race` green):
 
 - **Phase 0** scaffold · **Phase 1** model/source/fetchr/version/config + add/list/show
@@ -27,10 +27,13 @@ Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
   exit codes (§14) via `internal/errcode` sentinels + `cmd/equipr/exitcode.go`;
   global `--yes`/`-y`; real README; `--help` reconciliation; first `cmd/equipr`
   tests covering all 9 commands; removed the unused `stubbed()` helper.
+- **Phase 7** npm + archive sourcing — `add` now also accepts an npm package
+  spec (or local package dir) and an archive URL; the §8 fetch set (git, npm
+  pack, archive download) is now complete. See AGENTS.md Phase 7 decisions.
 
-**Next: none — the feature set in the brief is complete.** Future work is
-non-spec polish (npm/archive sourcing, more `--json` surfaces, goreleaser
-Homebrew).
+**Next: none — the brief's fetch/install/update/remove feature set is complete.**
+Remaining nice-to-haves are non-spec: goreleaser Homebrew publishing, more
+`--json` surfaces (update report), a `completions` command beyond cobra's default.
 
 ---
 
