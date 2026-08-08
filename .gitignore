@@ -1,0 +1,13 @@
+# Compiled binary
+/equipr
+/dist/
+*.exe
+
+# Go
+*.test
+*.out
+coverage.*
+
+# Editor
+.DS_Store
+*.swp

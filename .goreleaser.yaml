@@ -1,0 +1,69 @@
+version: 2
+
+project_name: equipr
+
+before:
+  hooks:
+    - go mod tidy
+    - go vet ./...
+
+builds:
+  - id: equipr
+    main: ./cmd/equipr
+    binary: equipr
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w
+      - -X main.version={{ .Version }}
+      - -X main.commit={{ .Commit }}
+      - -X main.date={{ .CommitDate }}
+
+archives:
+  - id: default
+    ids: [equipr]
+    formats: [tar.gz]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Os }}_{{ .Arch }}
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^chore:"
+
+release:
+  # github:
+  #   owner: <your-github-username>
+  #   name: equipr
+  # Uncomment and set once the repo exists under a real owner.
+  # GoReleaser infers this from the git remote if left unset, so this
+  # block is optional unless you need to override it.
+
+# Homebrew publishing intentionally omitted for now — GoReleaser v2.16+
+# uses `homebrew_casks` (the old `brews` config is fully deprecated), which
+# needs a separate `homebrew-tap` repo and a HOMEBREW_TAP_TOKEN secret.
+# Add it once the tool is stable enough to want a `brew install` path:
+#
+# homebrew_casks:
+#   - repository:
+#       owner: <your-github-username>
+#       name: homebrew-tap
+#     homepage: "https://github.com/<your-github-username>/equipr"
+#     description: "Equip your coding agents with skills, commands, and MCP servers"
+#     license: MIT
