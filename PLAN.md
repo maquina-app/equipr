@@ -103,3 +103,8 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
   (XDG + sources.json), add/list/show. Verified `add` end-to-end against
   `maquina-app/rails-claude-code` (marketplace, 10 plugins) and a local AP
   fixture. Hermetic tests for version/source/config/fetchr. All green with -race.
+- **Session 2**: Implemented **Phase 2**: agent package (4 agents, detection,
+  copy/symlink §10.2), skill/command install with §9.4 SKILL.md normalization,
+  state (installs.json + flock), ui multi-select, install orchestration with
+  content-hash records. Verified end-to-end into fake $HOME for all 4 agents.
+  Tests green with -race. **Checkpoint reached before Phase 3 (MCP merge).**
