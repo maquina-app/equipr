@@ -55,7 +55,7 @@ func (a *Agent) InstallMCP(home string, entry model.MCPEntry) (*Installed, error
 	if err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(path, merged, 0o644); err != nil {
+	if err := writeConfigAtomic(path, merged); err != nil {
 		return nil, err
 	}
 	return &Installed{
@@ -94,14 +94,44 @@ func (a *Agent) RemoveMCP(home string, name string) error {
 	case OpenCode:
 		out, err = mcpmerge.DeleteJSON(raw, "mcp."+mcpmerge.EscapeJSONPath(name))
 	case Codex:
-		out, err = mcpmerge.DeleteTOMLTable(raw, "[mcp_servers."+name+"]")
+		out, err = mcpmerge.DeleteTOMLTable(raw, codexHeader(name))
 	default:
 		return fmt.Errorf("unknown agent %q", a.ID)
 	}
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(path, out, 0o644)
+	return writeConfigAtomic(path, out)
+}
+
+// writeConfigAtomic replaces an agent's config file via a temp file in the same
+// directory plus a rename, so an interrupted write can never leave the user
+// with a truncated ~/.claude.json or config.toml. An existing file keeps its
+// permissions; a new one is created 0600, since these files routinely hold
+// tokens and other credentials.
+func writeConfigAtomic(path string, data []byte) error {
+	dir := filepath.Dir(path)
+	mode := os.FileMode(0o600)
+	if fi, err := os.Stat(path); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	tmp, err := os.CreateTemp(dir, ".equipr-*")
+	if err != nil {
+		return err
+	}
+	name := tmp.Name()
+	defer os.Remove(name)
+	if _, err := tmp.Write(data); err != nil {
+		tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if err := os.Chmod(name, mode); err != nil {
+		return err
+	}
+	return os.Rename(name, path)
 }
 
 func (a *Agent) mergeMCP(raw []byte, entry model.MCPEntry) ([]byte, error) {
@@ -119,7 +149,7 @@ func (a *Agent) mergeMCP(raw []byte, entry model.MCPEntry) ([]byte, error) {
 		}
 		return mcpmerge.SetJSON(raw, "mcp."+mcpmerge.EscapeJSONPath(entry.Name), v)
 	case Codex:
-		return mcpmerge.SetTOMLTable(raw, "[mcp_servers."+entry.Name+"]", codexTableBody(entry))
+		return mcpmerge.SetTOMLTable(raw, codexHeader(entry.Name), codexTableBody(entry))
 	default:
 		return nil, fmt.Errorf("unknown agent %q", a.ID)
 	}
@@ -174,6 +204,13 @@ func opencodeEntryJSON(entry model.MCPEntry) ([]byte, error) {
 		}
 	}
 	return json.Marshal(e)
+}
+
+// codexHeader builds the [mcp_servers.<name>] header for a server, quoting the
+// name when it is not a legal TOML bare key so a dotted name (the reverse-DNS
+// convention MCP registries use) declares one server rather than nested tables.
+func codexHeader(name string) string {
+	return "[mcp_servers." + mcpmerge.TomlKey(name) + "]"
 }
 
 // codexTableBody serializes an entry as the body of a

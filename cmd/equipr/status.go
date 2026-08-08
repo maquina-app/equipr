@@ -31,14 +31,14 @@ func runStatus(cmd *cobra.Command) error {
 		return writeJSON(cmd, map[string]any{"entries": entries})
 	}
 	if len(entries) == 0 {
-		cmd.Println("No installs recorded. Run `equipr install <source>/<plugin>` first.")
+		outf(cmd, "No installs recorded. Run `equipr install <source>/<plugin>` first.\n")
 		return nil
 	}
 
-	cmd.Printf("%-10s %-22s %-14s %-7s %-5s %s\n", "STATE", "COMPONENT", "SOURCE/PLUGIN", "AGENT", "MECH", "TARGET")
-	cmd.Println("------------------------------------------------------------")
+	outf(cmd, "%-10s %-22s %-14s %-7s %-5s %s\n", "STATE", "COMPONENT", "SOURCE/PLUGIN", "AGENT", "MECH", "TARGET")
+	outf(cmd, "------------------------------------------------------------\n")
 	for _, e := range entries {
-		cmd.Printf("%-10s %-22s %-14s %-7s %-5s %s\n",
+		outf(cmd, "%-10s %-22s %-14s %-7s %-5s %s\n",
 			e.State,
 			e.Component+"("+componentShort(string(e.ComponentType))+")",
 			e.SourceID+"/"+e.Plugin,

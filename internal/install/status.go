@@ -76,7 +76,7 @@ func Status(st *state.Store, src *config.SourcesStore) ([]StatusEntry, error) {
 				} else {
 					e.State = "modified"
 				}
-			} else if hashOf(r.Target) != r.Hash {
+			} else if !hashMatches(r.Hash, r.Target) {
 				e.State = "modified"
 			} else {
 				e.State = "ok"

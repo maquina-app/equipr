@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 
 	"github.com/maquina-app/equipr/internal/fetchr"
 	"github.com/maquina-app/equipr/internal/model"
@@ -46,6 +47,15 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	}
 	src.Digest = source.TreeDigest(dest)
 
+	// sources.json is shared with update/remove, which mutate it under the
+	// equipr lock; take the same lock here so a concurrent run cannot clobber
+	// the registry.
+	lock, err := a.installs.Lock()
+	if err != nil {
+		return err
+	}
+	defer lock.Unlock()
+
 	list, err := a.allSources()
 	if err != nil {
 		return err
@@ -58,9 +68,13 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	if jsonFlag(cmd) {
 		return writeJSON(cmd, map[string]any{"source": summarizeSource(src)})
 	}
-	cmd.Printf("Added %s (%s, fetched via %s) with %d plugin(s)\n", src.ID, src.Type, src.Kind, len(src.Plugins))
+	outf(cmd, "Added %s (%s, fetched via %s) with %d plugin(s)\n", src.ID, src.Type, src.Kind, len(src.Plugins))
 	for _, p := range src.Plugins {
-		cmd.Printf("  - %s %s\n", p.Name, p.Version)
+		outf(cmd, "  - %s %s\n", p.Name, p.Version)
+	}
+	if n := len(src.UnsupportedPlugins); n > 0 {
+		cmd.PrintErrf("Skipped %d plugin(s) whose source form equipr cannot fetch: %s\n",
+			n, strings.Join(src.UnsupportedPlugins, ", "))
 	}
 	return nil
 }

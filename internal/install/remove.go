@@ -3,6 +3,7 @@ package install
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
@@ -165,5 +166,14 @@ func removeInstalled(home string, rec *state.InstallRecord) error {
 	} else if err != nil {
 		return err
 	}
-	return os.RemoveAll(rec.Target)
+	if err := os.RemoveAll(rec.Target); err != nil {
+		return err
+	}
+	// A command is installed as <name>/SKILL.md, so removing the file leaves an
+	// empty <name>/ behind that agents would surface as a broken skill. Drop it
+	// when it is empty; os.Remove refuses a non-empty dir, which is what we want.
+	if rec.ComponentType == model.ComponentCommand {
+		os.Remove(filepath.Dir(rec.Target))
+	}
+	return nil
 }

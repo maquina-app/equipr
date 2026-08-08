@@ -9,15 +9,16 @@ import (
 	"github.com/maquina-app/equipr/internal/model"
 )
 
-// Fetch fetches origin (classified as kind) into dest and returns the git HEAD
-// SHA when the source is a git repo ("" for npm/archive, where version comes
-// from the manifest's version cascade instead).
+// Fetch fetches origin (classified as kind) into dest and returns a fallback
+// version identifier for the version cascade: the git HEAD SHA for git sources,
+// a short content digest for archives, and "" for npm (whose version always
+// comes from the package manifest).
 func Fetch(kind model.OriginKind, origin, dest string) (string, error) {
 	switch kind {
 	case model.OriginNPM:
 		return "", NpmPack(origin, dest)
 	case model.OriginArchive:
-		return "", ArchiveDownload(origin, dest)
+		return ArchiveDownload(origin, dest)
 	default: // git
 		if _, err := os.Stat(dest); err == nil {
 			return GitPull(dest)

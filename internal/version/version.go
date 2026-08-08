@@ -9,6 +9,8 @@
 package version
 
 import (
+	"strings"
+
 	"github.com/Masterminds/semver/v3"
 )
 
@@ -19,30 +21,11 @@ const Unknown = "unknown"
 // authority. If all are empty, it returns version.Unknown.
 func Resolve(candidates ...string) string {
 	for _, c := range candidates {
-		if s := normalize(c); s != "" {
+		if s := strings.TrimSpace(c); s != "" {
 			return s
 		}
 	}
 	return Unknown
-}
-
-// normalize trims whitespace. Git SHAs and archive digests are returned as-is
-// (they are version identifiers even if not semver).
-func normalize(s string) string {
-	// simple trim; keep contents otherwise
-	return trimSpace(s)
-}
-
-func trimSpace(s string) string {
-	start := 0
-	end := len(s)
-	for start < end && (s[start] == ' ' || s[start] == '\t' || s[start] == '\n' || s[start] == '\r') {
-		start++
-	}
-	for end > start && (s[end-1] == ' ' || s[end-1] == '\t' || s[end-1] == '\n' || s[end-1] == '\r') {
-		end--
-	}
-	return s[start:end]
 }
 
 // CompareResult describes the outcome of comparing two versions.

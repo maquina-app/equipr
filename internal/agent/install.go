@@ -150,6 +150,8 @@ func copyDir(src, dst string) error {
 	})
 }
 
+// copyFile copies src to dst, carrying the source's permission bits across so
+// that a skill shipping helper scripts stays executable after install.
 func copyFile(src, dst string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
@@ -159,7 +161,11 @@ func copyFile(src, dst string) error {
 		return err
 	}
 	defer in.Close()
-	out, err := os.Create(dst)
+	mode := os.FileMode(0o644)
+	if fi, err := in.Stat(); err == nil {
+		mode = fi.Mode().Perm()
+	}
+	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, mode)
 	if err != nil {
 		return err
 	}
@@ -167,5 +173,9 @@ func copyFile(src, dst string) error {
 		out.Close()
 		return err
 	}
-	return out.Close()
+	if err := out.Close(); err != nil {
+		return err
+	}
+	// O_CREATE honors mode only when the file is new; force it for a rewrite.
+	return os.Chmod(dst, mode)
 }

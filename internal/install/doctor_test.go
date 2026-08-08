@@ -150,3 +150,54 @@ func TestDoctorClean(t *testing.T) {
 		t.Fatalf("expected no issues, got: %+v", issues)
 	}
 }
+
+// TestUpdatePersistsFreshDigest guards a regression where `update` re-applied
+// new upstream content but never persisted the refreshed digest, because the
+// save was gated on a plugin version change. An upstream edit without a version
+// bump — the normal case for a skill — then left `doctor` comparing the new
+// cache against a stale baseline and reporting modified-cache forever, with no
+// command able to clear it.
+func TestUpdatePersistsFreshDigest(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	srcs, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srcs[0].Digest = source.TreeDigest(cache)
+	if err := sourcesStore.Save(srcs); err != nil {
+		t.Fatal(err)
+	}
+
+	// Upstream content changes; the version deliberately does not.
+	writeAP(t, repo, "1.0.0", "# demo\nv1-edited\n")
+	commitAll(t, repo, "content only")
+
+	if _, err := Update(UpdateParams{
+		Home: home, State: st, Sources: sourcesStore, Policy: ConflictOverwrite,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The new content must have propagated...
+	got, err := os.ReadFile(filepath.Join(home, ".claude", "skills", "demo", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "# demo\nv1-edited\n" {
+		t.Fatalf("update did not propagate content: %q", got)
+	}
+
+	// ...and doctor must be clean, because the digest was refreshed with it.
+	issues, err := Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, is := range issues {
+		if is.Kind == "modified-cache" {
+			t.Errorf("stale digest after update: %s", is.Detail)
+		}
+	}
+}

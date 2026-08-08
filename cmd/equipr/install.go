@@ -147,15 +147,20 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return writeJSON(cmd, map[string]any{"installed": dedupeRecords(res.Records)})
 	}
 
-	cmd.Printf("Installed %d component(s) into %d agent(s):\n", len(components), len(targets))
-	seen := map[string]bool{}
+	// Count what was placed, not what was requested: a skipped conflict means
+	// fewer components landed than the user asked for.
+	comps, agents := map[string]bool{}, map[string]bool{}
+	for _, r := range res.Records {
+		comps[r.Component] = true
+		agents[r.Agent] = true
+	}
+	if len(res.Records) == 0 {
+		outf(cmd, "Nothing installed (every target was skipped).\n")
+		return nil
+	}
+	outf(cmd, "Installed %d component(s) into %d agent(s):\n", len(comps), len(agents))
 	for _, r := range dedupeRecords(res.Records) {
-		key := r.Agent + "/" + r.Component
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		cmd.Printf("  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
+		outf(cmd, "  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
 	}
 	return nil
 }

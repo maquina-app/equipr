@@ -111,8 +111,3 @@ func (a *Agent) TargetPath(home string, comp model.Component) string {
 	}
 	return ""
 }
-
-// joinSkills is a helper for SkillsDir implementations.
-func joinSkills(home string, rel string) string {
-	return filepath.Join(home, rel)
-}

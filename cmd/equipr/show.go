@@ -101,12 +101,12 @@ func showSource(cmd *cobra.Command, s *model.Source) error {
 	if jsonFlag(cmd) {
 		return writeJSON(cmd, map[string]any{"source": summarizeSource(s)})
 	}
-	cmd.Printf("Source: %s\n", s.ID)
-	cmd.Printf("  Type:    %s\n", s.Type)
-	cmd.Printf("  Origin:  %s\n", s.Origin)
-	cmd.Printf("  Plugins: %d\n", len(s.Plugins))
+	outf(cmd, "Source: %s\n", s.ID)
+	outf(cmd, "  Type:    %s\n", s.Type)
+	outf(cmd, "  Origin:  %s\n", s.Origin)
+	outf(cmd, "  Plugins: %d\n", len(s.Plugins))
 	for _, p := range s.Plugins {
-		cmd.Printf("    - %s (%s)\n", p.Name, p.Version)
+		outf(cmd, "    - %s (%s)\n", p.Name, p.Version)
 	}
 	return nil
 }
@@ -115,30 +115,30 @@ func showPlugin(cmd *cobra.Command, p *model.Plugin) error {
 	if jsonFlag(cmd) {
 		return writeJSON(cmd, map[string]any{"plugin": summarizePlugin(p)})
 	}
-	cmd.Printf("Plugin: %s\n", p.Name)
-	cmd.Printf("  Version:    %s\n", p.Version)
+	outf(cmd, "Plugin: %s\n", p.Name)
+	outf(cmd, "  Version:    %s\n", p.Version)
 	if p.Description != "" {
-		cmd.Printf("  Description: %s\n", p.Description)
+		outf(cmd, "  Description: %s\n", p.Description)
 	}
 	if p.Author != "" {
-		cmd.Printf("  Author:     %s\n", p.Author)
+		outf(cmd, "  Author:     %s\n", p.Author)
 	}
 	if len(p.Skills) > 0 {
-		cmd.Printf("  Skills (%d):\n", len(p.Skills))
+		outf(cmd, "  Skills (%d):\n", len(p.Skills))
 		for _, c := range p.Skills {
-			cmd.Printf("    - %s\n", c.Name)
+			outf(cmd, "    - %s\n", c.Name)
 		}
 	}
 	if len(p.Commands) > 0 {
-		cmd.Printf("  Commands (%d):\n", len(p.Commands))
+		outf(cmd, "  Commands (%d):\n", len(p.Commands))
 		for _, c := range p.Commands {
-			cmd.Printf("    - %s\n", c.Name)
+			outf(cmd, "    - %s\n", c.Name)
 		}
 	}
 	if len(p.MCPServers) > 0 {
-		cmd.Printf("  MCP servers (%d):\n", len(p.MCPServers))
+		outf(cmd, "  MCP servers (%d):\n", len(p.MCPServers))
 		for _, m := range p.MCPServers {
-			cmd.Printf("    - %s\n", m.Name)
+			outf(cmd, "    - %s\n", m.Name)
 		}
 	}
 	return nil

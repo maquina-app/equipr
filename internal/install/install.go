@@ -9,6 +9,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/maquina-app/equipr/internal/agent"
@@ -37,7 +39,8 @@ type Params struct {
 	ConfirmConflict func(rec *state.InstallRecord) (bool, error)
 }
 
-// Result reports what was installed.
+// Result reports what this run installed. Records holds only the placements
+// made by this invocation — not the whole manifest.
 type Result struct {
 	Records []*state.InstallRecord
 }
@@ -80,7 +83,7 @@ func Run(p Params) (*Result, error) {
 			if c.Type != model.ComponentMCP {
 				prior := priorByKey[componentKey(a.ID, c)]
 				target := a.TargetPath(p.Home, c)
-				if conflictAtInstall(prior, target, string(a.Mechanism)) {
+				if conflictAtInstall(prior, target) {
 					overwrite, err := resolveInstallConflict(p, prior,
 						fmt.Sprintf("%s/%s (%s) - %s", p.Plugin.Name, c.Name, a.ID, target))
 					if err != nil {
@@ -118,6 +121,7 @@ func Run(p Params) (*Result, error) {
 		}
 	}
 
+	fresh := make([]*state.InstallRecord, 0, len(installed))
 	for _, ins := range installed {
 		rec := &state.InstallRecord{
 			ID:            recordID(p.SourceID, p.Plugin.Name, ins),
@@ -132,22 +136,23 @@ func Run(p Params) (*Result, error) {
 			Hash:          hashOf(ins.SourcePath),
 			InstalledAt:   timeNow(),
 		}
-		kept = append(kept, rec)
+		fresh = append(fresh, rec)
 	}
 
+	kept = append(kept, fresh...)
 	kept = append(kept, skipped...)
 
 	if err := p.State.Save(kept); err != nil {
 		return nil, err
 	}
-	return &Result{Records: installedRecords(kept)}, nil
+	return &Result{Records: fresh}, nil
 }
 
 // conflictAtInstall reports whether installing into target would clobber a
 // locally-modified (or foreign) target. With a prior record we use the same
 // mechanism-aware check as update; without one, any existing target we'd
 // overwrite counts as a conflict.
-func conflictAtInstall(prior *state.InstallRecord, target, mechanism string) bool {
+func conflictAtInstall(prior *state.InstallRecord, target string) bool {
 	if prior != nil {
 		return localModified(prior)
 	}
@@ -204,10 +209,6 @@ func filterOut(recs []*state.InstallRecord, sourceID, plugin string) []*state.In
 	return out
 }
 
-func installedRecords(recs []*state.InstallRecord) []*state.InstallRecord {
-	return recs
-}
-
 // mcpByName finds an MCPEntry by name in a plugin's server list.
 func mcpByName(servers []model.MCPEntry, name string) (model.MCPEntry, bool) {
 	for _, s := range servers {
@@ -225,21 +226,109 @@ func recordID(sourceID, plugin string, ins *agent.Installed) string {
 	return fmt.Sprintf("%s/%s/%s@%s", sourceID, plugin, ins.Component, ins.AgentID)
 }
 
-// hashOf computes a content hash of the installed source (dir or file) so
+// hashScheme prefixes hashes produced by the current, path-aware algorithm.
+// Records written before it existed carry a bare hex digest computed from file
+// contents alone; hashMatches recognizes those and compares them the old way,
+// so upgrading equipr does not make every installed target look locally
+// modified. Re-applied records are rewritten in the current scheme.
+const hashScheme = "t1:"
+
+// hashOf computes a content hash of an installed source (dir or file) so
 // updates can detect local modifications (spec §10.3). A symlink is resolved
 // first so a symlinked skill directory hashes the content it points at.
+//
+// For a directory the relative path of each file is mixed in alongside its
+// contents, so a rename, a moved file, or an added empty file is detectable —
+// hashing contents alone made those changes invisible. A single file hashes its
+// contents only, because a command is installed under a different name than its
+// source (commands/x.md becomes x/SKILL.md) and must still compare equal.
 func hashOf(path string) string {
+	sum, ok := treeHash(path)
+	if !ok {
+		return ""
+	}
+	return hashScheme + sum
+}
+
+// hashMatches reports whether path still matches the hash recorded for it,
+// honoring both the current and the legacy hash schemes.
+func hashMatches(recorded, path string) bool {
+	if recorded == "" {
+		return false
+	}
+	if strings.HasPrefix(recorded, hashScheme) {
+		return hashOf(path) == recorded
+	}
+	sum, ok := legacyHash(path)
+	return ok && sum == recorded
+}
+
+func treeHash(path string) (string, bool) {
 	h := sha256.New()
 	info, err := os.Lstat(path)
 	if err != nil {
-		return ""
+		return "", false
 	}
 	if info.Mode()&os.ModeSymlink != 0 {
 		resolved, err := filepath.EvalSymlinks(path)
 		if err != nil {
-			return ""
+			return "", false
 		}
-		return hashOf(resolved)
+		return treeHash(resolved)
+	}
+	if !info.IsDir() {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return "", false
+		}
+		h.Write(raw)
+		return hex.EncodeToString(h.Sum(nil)), true
+	}
+
+	var rels []string
+	err = filepath.Walk(path, func(p string, fi os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		if fi.IsDir() {
+			return nil
+		}
+		rel, rerr := filepath.Rel(path, p)
+		if rerr != nil {
+			return rerr
+		}
+		rels = append(rels, rel)
+		return nil
+	})
+	if err != nil {
+		return "", false
+	}
+	sort.Strings(rels)
+	for _, rel := range rels {
+		io.WriteString(h, filepath.ToSlash(rel))
+		h.Write([]byte{0})
+		if raw, err := os.ReadFile(filepath.Join(path, rel)); err == nil {
+			h.Write(raw)
+		}
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil)), true
+}
+
+// legacyHash reproduces the pre-t1 algorithm: file contents concatenated in
+// walk order, with no path information mixed in.
+func legacyHash(path string) (string, bool) {
+	h := sha256.New()
+	info, err := os.Lstat(path)
+	if err != nil {
+		return "", false
+	}
+	if info.Mode()&os.ModeSymlink != 0 {
+		resolved, err := filepath.EvalSymlinks(path)
+		if err != nil {
+			return "", false
+		}
+		return legacyHash(resolved)
 	}
 	if info.IsDir() {
 		filepath.Walk(path, func(p string, fi os.FileInfo, err error) error {
@@ -261,5 +350,5 @@ func hashOf(path string) string {
 			io.Copy(h, f)
 		}
 	}
-	return hex.EncodeToString(h.Sum(nil))
+	return hex.EncodeToString(h.Sum(nil)), true
 }

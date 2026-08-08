@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -79,8 +80,12 @@ func TestArchiveDownload(t *testing.T) {
 			defer srv.Close()
 
 			dest := t.TempDir()
-			if err := ArchiveDownload(srv.URL+"/"+filepath.Base(archive), dest); err != nil {
+			digest, err := ArchiveDownload(srv.URL+"/"+filepath.Base(archive), dest)
+			if err != nil {
 				t.Fatalf("ArchiveDownload: %v", err)
+			}
+			if !strings.HasPrefix(digest, "sha256:") {
+				t.Errorf("expected an archive digest, got %q", digest)
 			}
 
 			// The single top-level wrapper must be stripped.
@@ -108,7 +113,7 @@ func TestArchiveDownloadFailureLeavesDest(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dest, "keep"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := ArchiveDownload(srv.URL+"/nope.zip", dest); err == nil {
+	if _, err := ArchiveDownload(srv.URL+"/nope.zip", dest); err == nil {
 		t.Fatal("expected error for 404 download")
 	}
 	if _, err := os.Stat(filepath.Join(dest, "keep")); err != nil {
@@ -146,7 +151,7 @@ func TestArchiveMagicSniff(t *testing.T) {
 			srv := httptest.NewServer(http.FileServer(http.Dir(filepath.Dir(archive))))
 			defer srv.Close()
 			dest := t.TempDir()
-			if err := ArchiveDownload(srv.URL+"/"+wrongName, dest); err != nil {
+			if _, err := ArchiveDownload(srv.URL+"/"+wrongName, dest); err != nil {
 				t.Fatalf("ArchiveDownload with mislabeled ext: %v", err)
 			}
 			for rel := range archiveFiles {

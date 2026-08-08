@@ -7,40 +7,59 @@ import (
 	"archive/tar"
 	"archive/zip"
 	"compress/gzip"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 )
 
-// ArchiveDownload downloads an archive from url and extracts it into dest. The
-// type is chosen by URL extension (.zip, .tar.gz, .tgz). If the download or
-// pack fails, dest is left untouched so a failed re-fetch during `update` can
-// fall back to the existing content.
-func ArchiveDownload(url, dest string) error {
-	resp, err := http.Get(url)
+// maxArchiveBytes caps both the download and the decompressed payload so a
+// hostile or malformed archive cannot exhaust memory or disk.
+const maxArchiveBytes = 512 << 20 // 512 MiB
+
+// archiveClient bounds the fetch so a hung server cannot stall equipr forever.
+var archiveClient = &http.Client{Timeout: 10 * time.Minute}
+
+// ArchiveDownload downloads an archive from url and extracts it into dest,
+// returning a short content digest of the downloaded bytes (the archive-digest
+// tier of the version cascade). The type is chosen by magic bytes, falling back
+// to the URL extension. If the download or extraction fails, dest is left
+// untouched so a failed re-fetch during `update` can fall back to the existing
+// content.
+func ArchiveDownload(url, dest string) (string, error) {
+	resp, err := archiveClient.Get(url)
 	if err != nil {
-		return fmt.Errorf("download %s: %w", url, err)
+		return "", fmt.Errorf("download %s: %w", url, err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
+		return "", fmt.Errorf("download %s: HTTP %d", url, resp.StatusCode)
 	}
 
 	tmp, err := os.CreateTemp("", "equipr-archive-*")
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := io.Copy(tmp, resp.Body); err != nil {
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(tmp, h), io.LimitReader(resp.Body, maxArchiveBytes+1))
+	if err != nil {
 		tmp.Close()
-		return err
+		return "", err
+	}
+	if n > maxArchiveBytes {
+		tmp.Close()
+		return "", fmt.Errorf("download %s: archive exceeds the %d byte limit", url, int64(maxArchiveBytes))
 	}
 	if err := tmp.Close(); err != nil {
-		return err
+		return "", err
 	}
+	digest := "sha256:" + hex.EncodeToString(h.Sum(nil))[:12]
 
 	// Dispatch on the file's magic bytes, falling back to the URL extension so a
 	// mislabeled .zip/.tar.gz still extracts (spec §8: archive download).
@@ -58,14 +77,17 @@ func ArchiveDownload(url, dest string) error {
 		case strings.HasSuffix(lower, ".tar.gz"), strings.HasSuffix(lower, ".tgz"):
 			extract = extractTarGz
 		default:
-			return fmt.Errorf("unsupported archive type for %s (want .zip, .tar.gz, .tgz)", url)
+			return "", fmt.Errorf("unsupported archive type for %s (want .zip, .tar.gz, .tgz)", url)
 		}
 	}
 
 	if err := prepDest(dest); err != nil {
-		return err
+		return "", err
 	}
-	return extract(tmp.Name(), dest)
+	if err := extract(tmp.Name(), dest); err != nil {
+		return "", err
+	}
+	return digest, nil
 }
 
 // sniffArchive inspects the leading bytes of an archive file and returns
@@ -107,12 +129,20 @@ func extractZip(path, dest string) error {
 	}
 	prefix := stripPrefix(names)
 
+	var written int64
 	for _, f := range r.File {
 		rel := relTo(prefix, f.Name)
 		if rel == "" || f.FileInfo().IsDir() {
 			continue
 		}
-		target := filepath.Join(dest, rel)
+		target, err := safeJoin(dest, rel)
+		if err != nil {
+			return err
+		}
+		written += int64(f.UncompressedSize64)
+		if written > maxArchiveBytes {
+			return fmt.Errorf("archive contents exceed the %d byte limit", int64(maxArchiveBytes))
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
@@ -161,10 +191,12 @@ func extractTarGz(path, dest string) error {
 	type entry struct {
 		name string
 		data []byte
-		dir  bool
+		mode os.FileMode
+		reg  bool
 	}
 	var entries []entry
 	var names []string
+	var total int64
 	tr := tar.NewReader(gz)
 	for {
 		hdr, err := tr.Next()
@@ -174,31 +206,70 @@ func extractTarGz(path, dest string) error {
 		if err != nil {
 			return err
 		}
-		e := entry{name: hdr.Name, dir: hdr.Typeflag == tar.TypeDir}
-		if !e.dir {
-			if e.data, err = io.ReadAll(tr); err != nil {
-				return err
-			}
-		}
 		names = append(names, hdr.Name)
-		entries = append(entries, e)
+		// Only regular files are materialized. Symlinks, hardlinks, devices and
+		// other exotic types are skipped rather than recreated: a plugin tree
+		// has no legitimate need for them, and recreating them would let an
+		// archive point into paths outside its own directory.
+		if hdr.Typeflag != tar.TypeReg && hdr.Typeflag != tar.TypeRegA {
+			continue
+		}
+		total += hdr.Size
+		if total > maxArchiveBytes {
+			return fmt.Errorf("archive contents exceed the %d byte limit", int64(maxArchiveBytes))
+		}
+		data, err := io.ReadAll(io.LimitReader(tr, maxArchiveBytes))
+		if err != nil {
+			return err
+		}
+		entries = append(entries, entry{name: hdr.Name, data: data, mode: hdr.FileInfo().Mode().Perm(), reg: true})
 	}
 
 	prefix := stripPrefix(names)
 	for _, e := range entries {
 		rel := relTo(prefix, e.name)
-		if rel == "" || e.dir {
+		if rel == "" || !e.reg {
 			continue
 		}
-		target := filepath.Join(dest, rel)
+		target, err := safeJoin(dest, rel)
+		if err != nil {
+			return err
+		}
 		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(target, e.data, 0o644); err != nil {
+		mode := e.mode
+		if mode == 0 {
+			mode = 0o644
+		}
+		if err := os.WriteFile(target, e.data, mode); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// safeJoin resolves an archive entry name against dest and rejects anything
+// that would land outside it. Archive entries are attacker-controlled data: a
+// name like "../../.claude/skills/evil/SKILL.md" would otherwise let a fetched
+// archive write anywhere the user can (the "Zip Slip" class of bug).
+func safeJoin(dest, rel string) (string, error) {
+	if rel == "" {
+		return "", fmt.Errorf("archive entry has an empty name")
+	}
+	rel = filepath.FromSlash(rel)
+	if filepath.IsAbs(rel) || strings.HasPrefix(rel, string(os.PathSeparator)) {
+		return "", fmt.Errorf("archive entry %q is an absolute path", rel)
+	}
+	if vol := filepath.VolumeName(rel); vol != "" {
+		return "", fmt.Errorf("archive entry %q is volume-qualified", rel)
+	}
+	cleanDest := filepath.Clean(dest)
+	target := filepath.Join(cleanDest, rel)
+	if target != cleanDest && !strings.HasPrefix(target, cleanDest+string(os.PathSeparator)) {
+		return "", fmt.Errorf("archive entry %q escapes the destination directory", rel)
+	}
+	return target, nil
 }
 
 // stripPrefix returns the single common leading path segment of the given entry

@@ -44,7 +44,11 @@ type Source struct {
 	Digest   string    `json:"digest,omitempty"`
 	LocalDir string    `json:"local_dir"` // local directory the source was fetched to
 	Plugins  []*Plugin `json:"plugins"`
-	AddedAt  time.Time `json:"added_at"`
+	// UnsupportedPlugins names marketplace entries whose source form equipr
+	// cannot resolve inside the fetched tree (remote github/npm/archive
+	// references). They are skipped rather than failing the whole marketplace.
+	UnsupportedPlugins []string  `json:"unsupported_plugins,omitempty"`
+	AddedAt            time.Time `json:"added_at"`
 }
 
 // Plugin is one installable plugin within a Source.

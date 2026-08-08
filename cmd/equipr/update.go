@@ -8,6 +8,7 @@ import (
 	"github.com/maquina-app/equipr/internal/install"
 	"github.com/maquina-app/equipr/internal/state"
 	"github.com/maquina-app/equipr/internal/ui"
+	versionpkg "github.com/maquina-app/equipr/internal/version"
 )
 
 type updateOptions struct {
@@ -107,7 +108,7 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 	if dryRun {
 		header = "Dry run (nothing written)"
 	}
-	cmd.Printf("%s:\n", header)
+	outf(cmd, "%s:\n", header)
 
 	counts := map[install.ChangeKind]int{}
 	for _, c := range res.Changes {
@@ -118,18 +119,18 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 	for _, c := range res.Changes {
 		switch c.Kind {
 		case install.ChangeApplied:
-			cmd.Printf("  applied   %s/%s %s@%s (%s -> %s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, old(c.OldVersion), new(c.NewVersion))
+			outf(cmd, "  applied   %s/%s %s@%s (%s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
 		case install.ChangeConflict:
-			cmd.Printf("  conflict  %s/%s %s@%s overwritten (local change replaced)\n", c.SourceID, c.Plugin, c.Component, c.Agent)
+			outf(cmd, "  conflict  %s/%s %s@%s overwritten (local change replaced)\n", c.SourceID, c.Plugin, c.Component, c.Agent)
 		case install.ChangeConflictSkipped:
-			cmd.Printf("  conflict  %s/%s %s@%s left as-is (locally modified)\n", c.SourceID, c.Plugin, c.Component, c.Agent)
+			outf(cmd, "  conflict  %s/%s %s@%s left as-is (locally modified)\n", c.SourceID, c.Plugin, c.Component, c.Agent)
 		case install.ChangeObsolete:
-			cmd.Printf("  obsolete  %s/%s %s@%s no longer in source; record dropped\n", c.SourceID, c.Plugin, c.Component, c.Agent)
+			outf(cmd, "  obsolete  %s/%s %s@%s no longer in source; record dropped\n", c.SourceID, c.Plugin, c.Component, c.Agent)
 		case install.ChangeDryRun:
-			cmd.Printf("  would     %s/%s %s@%s (%s -> %s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, old(c.OldVersion), new(c.NewVersion))
+			outf(cmd, "  would     %s/%s %s@%s (%s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
 		}
 	}
-	cmd.Printf("  %d up-to-date, %d applied, %d conflict, %d skipped, %d obsolete%s\n",
+	outf(cmd, "  %d up-to-date, %d applied, %d conflict, %d skipped, %d obsolete%s\n",
 		counts[install.ChangeUpToDate],
 		counts[install.ChangeApplied],
 		counts[install.ChangeConflict],
@@ -146,8 +147,25 @@ func dryTail(dryRun bool, would int) string {
 	return fmt.Sprintf(", %d would-update", would)
 }
 
-func old(v string) string { return label(v) }
-func new(v string) string { return label(v) }
+// versionChange renders a version transition, ranking it with semver where both
+// sides parse. Per the spec, a comparison failure means "they differ, we cannot
+// rank them" rather than an error — hence the bare "changed" label.
+func versionChange(oldV, newV string) string {
+	o, n := label(oldV), label(newV)
+	if oldV == "" || newV == "" || oldV == newV {
+		return fmt.Sprintf("%s -> %s", o, n)
+	}
+	switch versionpkg.Compare(oldV, newV) {
+	case versionpkg.Less:
+		return fmt.Sprintf("%s -> %s (upgrade)", o, n)
+	case versionpkg.Greater:
+		return fmt.Sprintf("%s -> %s (downgrade)", o, n)
+	case versionpkg.Equal:
+		return fmt.Sprintf("%s -> %s", o, n)
+	default:
+		return fmt.Sprintf("%s -> %s (changed)", o, n)
+	}
+}
 
 func label(v string) string {
 	if v == "" {

@@ -44,18 +44,65 @@ func IDFromOrigin(origin string) string {
 }
 
 // marketplaceJSON is the subset of the Claude Code marketplace schema equipr
-// reads (§8).
+// reads (§8). A plugin's "source" is deliberately a RawMessage: the schema
+// allows both a relative path string and an object form (github, git-subdir,
+// npm, archive). Typing it as a string makes one object entry fail the whole
+// document, taking every usable sibling plugin down with it.
 type marketplaceJSON struct {
 	Name    string `json:"name"`
 	Plugins []struct {
-		Name        string `json:"name"`
-		Source      string `json:"source"`
-		Version     string `json:"version"`
-		Description string `json:"description"`
+		Name        string          `json:"name"`
+		Source      json.RawMessage `json:"source"`
+		Version     string          `json:"version"`
+		Description string          `json:"description"`
 		Author      struct {
 			Name string `json:"name"`
 		} `json:"author"`
 	} `json:"plugins"`
+}
+
+// marketplaceSubdir resolves a marketplace entry's "source" to a directory
+// inside the fetched source tree. It handles the relative-path string form and
+// the object forms that carry an in-tree path; ok is false for a source equipr
+// cannot resolve locally (a remote github/npm/archive reference), which the
+// caller records as unsupported rather than treating as a parse failure.
+func marketplaceSubdir(raw json.RawMessage) (string, bool) {
+	if len(raw) == 0 {
+		return "", false
+	}
+	var str string
+	if err := json.Unmarshal(raw, &str); err == nil {
+		if str == "" {
+			return "", false
+		}
+		return normalizeSubdir(str), true
+	}
+	var obj struct {
+		Source string `json:"source"`
+		Path   string `json:"path"`
+	}
+	if err := json.Unmarshal(raw, &obj); err != nil {
+		return "", false
+	}
+	// git-subdir and relative-path object forms carry an in-tree path.
+	if obj.Path != "" && !strings.Contains(obj.Path, "://") {
+		return normalizeSubdir(obj.Path), true
+	}
+	if obj.Source != "" && strings.HasPrefix(obj.Source, "./") {
+		return normalizeSubdir(obj.Source), true
+	}
+	return "", false
+}
+
+// normalizeSubdir trims a marketplace path to a clean relative subdirectory and
+// refuses anything that would escape the source tree.
+func normalizeSubdir(p string) string {
+	p = strings.TrimPrefix(strings.TrimSpace(p), "./")
+	p = filepath.Clean(p)
+	if p == "." || filepath.IsAbs(p) || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
+		return ""
+	}
+	return p
 }
 
 // pluginJSON is the shared manifest shape read from either a Claude Code
@@ -136,11 +183,12 @@ func Load(dir, id, origin, gitSHA string) (*model.Source, error) {
 
 	switch typ {
 	case model.SourceTypeMarketplace:
-		plugins, err := parseMarketplace(dir, id, gitSHA)
+		plugins, unsupported, err := parseMarketplace(dir, id, gitSHA)
 		if err != nil {
 			return nil, err
 		}
 		src.Plugins = plugins
+		src.UnsupportedPlugins = unsupported
 	case model.SourceTypePlugin:
 		plugin, err := parseAPPlugin(dir, id, gitSHA)
 		if err != nil {
@@ -153,19 +201,25 @@ func Load(dir, id, origin, gitSHA string) (*model.Source, error) {
 	return src, nil
 }
 
-func parseMarketplace(dir, id, gitSHA string) ([]*model.Plugin, error) {
+func parseMarketplace(dir, id, gitSHA string) (plugins []*model.Plugin, unsupported []string, err error) {
 	raw, err := os.ReadFile(filepath.Join(dir, ".claude-plugin", "marketplace.json"))
 	if err != nil {
-		return nil, fmt.Errorf("read marketplace.json: %w", err)
+		return nil, nil, fmt.Errorf("read marketplace.json: %w", err)
 	}
 	var mf marketplaceJSON
 	if err := json.Unmarshal(raw, &mf); err != nil {
-		return nil, fmt.Errorf("parse marketplace.json: %w", err)
+		return nil, nil, fmt.Errorf("parse marketplace.json: %w", err)
 	}
 
-	var plugins []*model.Plugin
 	for _, entry := range mf.Plugins {
-		sub := strings.TrimPrefix(entry.Source, "./")
+		sub, ok := marketplaceSubdir(entry.Source)
+		if !ok || sub == "" {
+			// A source equipr cannot resolve inside the fetched tree (a remote
+			// github/npm/archive reference). Skip this plugin and keep the rest
+			// of the marketplace usable.
+			unsupported = append(unsupported, entry.Name)
+			continue
+		}
 		pluginDir := filepath.Join(dir, sub)
 		pj, ok := readPluginManifest(filepath.Join(pluginDir, ".claude-plugin", "plugin.json"))
 		if !ok {
@@ -180,7 +234,7 @@ func parseMarketplace(dir, id, gitSHA string) ([]*model.Plugin, error) {
 		p := &model.Plugin{
 			SourceID:    id,
 			Name:        pj.Name,
-			Version:     versionCascade(pj.Version, entry.Version, gitSHA),
+			Version:     version.Resolve(pj.Version, entry.Version, gitSHA),
 			Description: pj.Description,
 			SourceDir:   sub,
 			Author:      pj.Author.Name,
@@ -189,7 +243,7 @@ func parseMarketplace(dir, id, gitSHA string) ([]*model.Plugin, error) {
 		discoverComponents(p, pluginDir)
 		plugins = append(plugins, p)
 	}
-	return plugins, nil
+	return plugins, unsupported, nil
 }
 
 func parseAPPlugin(dir, id, gitSHA string) (*model.Plugin, error) {
@@ -200,7 +254,7 @@ func parseAPPlugin(dir, id, gitSHA string) (*model.Plugin, error) {
 	p := &model.Plugin{
 		SourceID:    id,
 		Name:        pj.Name,
-		Version:     versionCascade(pj.Version, "", gitSHA),
+		Version:     version.Resolve(pj.Version, "", gitSHA),
 		Description: pj.Description,
 		SourceDir:   ".",
 		Author:      pj.Author.Name,
@@ -253,15 +307,6 @@ func discoverComponents(p *model.Plugin, dir string) {
 	// Sort for deterministic output.
 	sort.Slice(p.Skills, func(i, j int) bool { return p.Skills[i].Name < p.Skills[j].Name })
 	sort.Slice(p.Commands, func(i, j int) bool { return p.Commands[i].Name < p.Commands[j].Name })
-}
-
-// versionCascade implements the §7 authority order: plugin.json version →
-// marketplace entry version → git SHA → unknown.
-func versionCascade(pluginJSON, marketplace, gitSHA string) string {
-	if v := version.Resolve(pluginJSON, marketplace, gitSHA); v != version.Unknown {
-		return v
-	}
-	return version.Unknown
 }
 
 func readPluginManifest(path string) (*pluginJSON, bool) {
