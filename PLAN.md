@@ -54,11 +54,11 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 ## Phase 3 — MCP server install
 | Task | Status |
 |------|--------|
-| mcpmerge JSON editor | ⬜ |
-| mcpmerge TOML editor | ⬜ |
-| golden-file tests per agent | ⬜ |
-| wire MCP into install | ⬜ |
-| **Phase 3 DoD** | ⬜ |
+| mcpmerge JSON editor | ✅ |
+| mcpmerge TOML editor | ✅ |
+| golden-file tests per agent | ✅ |
+| wire MCP into install | ✅ |
+| **Phase 3 DoD** | ✅ |
 
 ## Phase 4 — Update propagation
 | Task | Status |
@@ -108,3 +108,18 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
   state (installs.json + flock), ui multi-select, install orchestration with
   content-hash records. Verified end-to-end into fake $HOME for all 4 agents.
   Tests green with -race. **Checkpoint reached before Phase 3 (MCP merge).**
+- **Session 3**: Implemented **Phase 3**: `internal/mcpmerge` (sjson JSON editor
+  preserving every unrelated byte; hand-rolled TOML table editor preserving
+  comments/spacing/CRLF), `agent.InstallMCP` with per-agent config path + shape
+  (claude/pi `mcpServers`, opencode `mcp` with array command + type,
+  codex `[mcp_servers.*]`), wired MCP components into `install.Run` and the
+  `install:component` CLI resolution. Added `MechanismConfig`. Golden-file tests
+  per agent (byte-for-byte before→after) in both `mcpmerge` and `agent`;
+  install integration test. Verified end-to-end against a local AP fixture with
+  `mcp.json` into all 4 agents (pre-existing content preserved, JSON valid,
+  records written). All green with -race.
+  - **Decision (flagged):** sjson appends a new JSON object key with compact
+    formatting (`  ,"search":{...}`), which is valid JSON and preserves all
+    unrelated bytes — matches the brief's requirement; the touched region is
+    not reformatted. TOML replace preserves the blank line separating a table
+    from the next header.

@@ -129,11 +129,12 @@ tree clean between phases.
 
 ---
 
-## HANDOFF — continue from Phase 3 (MCP merge)
+## HANDOFF — continue from Phase 4 (update propagation)
 
 **Where we are (all committed, `go vet`/`go test -race` green):** Phases 0
 (scaffold), 1 (model/source/fetchr/version/config + add/list/show), 2
-(agent/skill-command install/state/ui/install orchestration) are DONE.
+(agent/skill-command install/state/ui/install orchestration), and 3 (MCP server
+install via `internal/mcpmerge` + per-agent `agent.InstallMCP`) are DONE.
 
 **How to verify current state:**
 ```
@@ -141,33 +142,24 @@ go build ./... && go vet ./... && go test ./... -race -count=1
 ```
 Sanity check end-to-end (fake $HOME):
 ```
+# local AP fixture with mcp.json (must be a git repo; `add` clones)
 rm -rf sandbox/home sandbox/config sandbox/state sandbox/cache
 mkdir -p sandbox/home/.claude sandbox/home/.codex sandbox/home/.config/opencode sandbox/home/.pi/agent
 HOME=$PWD/sandbox/home XDG_CONFIG_HOME=$PWD/sandbox/config XDG_STATE_HOME=$PWD/sandbox/state XDG_CACHE_HOME=$PWD/sandbox/cache \
   go run ./cmd/equipr add https://github.com/maquina-app/rails-claude-code
-HOME=$PWD/sandbox/home ... go run ./cmd/equipr install rails-claude-code/maquina-ui-standards:ui -a claude-code -a opencode
+HOME=$PWD/sandbox/home ... go run ./cmd/equipr install <src>/<plugin>:<mcpname> -a claude-code -a codex -a opencode -a pi
 ```
 
-**Next: Phase 3 — MCP server install (isolated, the hard part).** See
-docs/IMPLEMENTATION_PLAN.md. Build `internal/mcpmerge`:
-
-- **JSON surgical editor:** `tidwall/sjson` (write) + `tidwall/gjson` (read).
-  Single-key merge into `~/.claude.json` (`mcpServers`), `~/.config/opencode/opencode.json`
-  (`mcp`, `type` field, `command` as array), `~/.config/mcp/mcp.json`
-  (`mcpServers`). Every other byte must stay unchanged.
-- **TOML surgical editor:** hand-rolled — locate `[mcp_servers.<name>]` header,
-  replace only that table's lines (up to next `[` header or EOF). For Codex
-  `~/.codex/config.toml`. `pelletier/go-toml/v2` is READ-ONLY only.
-- **Golden-file tests per agent** (before → edit → after byte-for-byte, unrelated
-  content + TOML comments preserved). Highest-risk package — tests first.
-- Wire MCP components into `equipr install` (currently install.Run skips
-  `ComponentMCP`). `agent` package needs MCP config-file paths per agent.
-- Model already parses `mcp.json` into `model.MCPEntry`; `source` already reads
-  it. MCP install needs a new `internal/mcpmerge` + an agent MCP config writer.
-- Test fixtures: build plugin dirs with `mcp.json` (AP form) in `t.TempDir()`;
-  real agent config files with pre-existing unrelated content.
+**Next: Phase 4 — update propagation.** See docs/IMPLEMENTATION_PLAN.md. Key
+inputs already in place: install records carry a content `Hash` (for §10.3
+local-modification conflict checks); `agent.Installed` + `agent.InstallSkill` /
+`InstallCommand` / `InstallMCP` are reusable for re-apply; `state.Store` + lock
+for the manifest; `fetchr` for lazy re-fetch of marketplace sources.
 
 **Key decisions made so far (don't relitigate unless asked):** module path
 `github.com/maquina-app/equipr`; build brief is the spec (no equipr-spec.md);
 agent detection = config-dir existence under $HOME; `sandbox/` is gitignored;
-installs.json under state dir; records carry content hash for Phase 4 conflicts.
+installs.json under state dir; records carry content hash for Phase 4 conflicts;
+MCP mechanism is a new `config` mechanism (not copy/symlink); sjson inserts a
+new JSON key compactly (`  ,"name":{...}`) which is valid and preserves all
+unrelated bytes — the touched region is not reformatted.

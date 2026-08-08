@@ -1,0 +1,168 @@
+package agent
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/maquina-app/equipr/internal/mcpmerge"
+	"github.com/maquina-app/equipr/internal/model"
+)
+
+// MechanismConfig marks an install that merged a component into an agent's
+// config file rather than copying/symlinking skill files (MCP servers).
+const MechanismConfig Mechanism = "config"
+
+// MCPConfigPath returns the agent's global MCP config file for a $HOME, per
+// docs/agent-locations.md §5.
+func (a *Agent) MCPConfigPath(home string) string {
+	switch a.ID {
+	case ClaudeCode:
+		return filepath.Join(home, ".claude.json")
+	case Codex:
+		return filepath.Join(home, ".codex", "config.toml")
+	case OpenCode:
+		return filepath.Join(home, ".config", "opencode", "opencode.json")
+	case Pi:
+		return filepath.Join(home, ".config", "mcp", "mcp.json")
+	default:
+		return ""
+	}
+}
+
+// InstallMCP merges an MCP server entry into the agent's global MCP config,
+// preserving every unrelated byte, and returns a placement for the
+// InstallRecord. The merge itself is delegated to mcpmerge.
+func (a *Agent) InstallMCP(home string, entry model.MCPEntry) (*Installed, error) {
+	path := a.MCPConfigPath(home)
+	if path == "" {
+		return nil, fmt.Errorf("no MCP config path for agent %q", a.ID)
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return nil, err
+	}
+	var raw []byte
+	if b, err := os.ReadFile(path); err == nil {
+		raw = b
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	merged, err := a.mergeMCP(raw, entry)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(path, merged, 0o644); err != nil {
+		return nil, err
+	}
+	return &Installed{
+		AgentID:       a.ID,
+		Component:     entry.Name,
+		ComponentType: model.ComponentMCP,
+		Mechanism:     MechanismConfig,
+		Target:        path,
+		SourcePath:    path,
+	}, nil
+}
+
+func (a *Agent) mergeMCP(raw []byte, entry model.MCPEntry) ([]byte, error) {
+	switch a.ID {
+	case ClaudeCode, Pi:
+		v, err := claudeEntryJSON(entry)
+		if err != nil {
+			return nil, err
+		}
+		return mcpmerge.SetJSON(raw, "mcpServers."+mcpmerge.EscapeJSONPath(entry.Name), v)
+	case OpenCode:
+		v, err := opencodeEntryJSON(entry)
+		if err != nil {
+			return nil, err
+		}
+		return mcpmerge.SetJSON(raw, "mcp."+mcpmerge.EscapeJSONPath(entry.Name), v)
+	case Codex:
+		return mcpmerge.SetTOMLTable(raw, "[mcp_servers."+entry.Name+"]", codexTableBody(entry))
+	default:
+		return nil, fmt.Errorf("unknown agent %q", a.ID)
+	}
+}
+
+// claudeEntryJSON serializes an entry in the Claude-Code-compatible
+// mcpServers shape (also used by Pi). command/args/env/url are emitted when
+// non-empty; type is omitted (Claude Code infers stdio vs http from shape).
+func claudeEntryJSON(entry model.MCPEntry) ([]byte, error) {
+	e := map[string]any{}
+	if entry.Command != "" {
+		e["command"] = entry.Command
+	}
+	if len(entry.Args) > 0 {
+		e["args"] = entry.Args
+	}
+	if len(entry.Env) > 0 {
+		e["env"] = entry.Env
+	}
+	if entry.URL != "" {
+		e["url"] = entry.URL
+	}
+	return json.Marshal(e)
+}
+
+// opencodeEntryJSON serializes an entry in OpenCode's mcp shape: an explicit
+// type ("local"/"remote"), command as an array, env as "environment".
+func opencodeEntryJSON(entry model.MCPEntry) ([]byte, error) {
+	typ := entry.Type
+	if typ == "" {
+		if entry.URL != "" {
+			typ = "remote"
+		} else {
+			typ = "local"
+		}
+	}
+	e := map[string]any{"type": typ}
+	switch typ {
+	case "remote":
+		if entry.URL != "" {
+			e["url"] = entry.URL
+		}
+	default:
+		cmd := []string{}
+		if entry.Command != "" {
+			cmd = append(cmd, entry.Command)
+		}
+		cmd = append(cmd, entry.Args...)
+		e["command"] = cmd
+		if len(entry.Env) > 0 {
+			e["environment"] = entry.Env
+		}
+	}
+	return json.Marshal(e)
+}
+
+// codexTableBody serializes an entry as the body of a
+// [mcp_servers.<name>] table (hand-written TOML; pelletier is read-only).
+func codexTableBody(entry model.MCPEntry) string {
+	var lines []string
+	if entry.Command != "" {
+		lines = append(lines, "command = "+mcpmerge.TomlQuote(entry.Command))
+	}
+	if len(entry.Args) > 0 {
+		quoted := make([]string, len(entry.Args))
+		for i, a := range entry.Args {
+			quoted[i] = mcpmerge.TomlQuote(a)
+		}
+		lines = append(lines, "args = ["+strings.Join(quoted, ", ")+"]")
+	}
+	if entry.URL != "" {
+		lines = append(lines, "url = "+mcpmerge.TomlQuote(entry.URL))
+	}
+	if len(entry.Env) > 0 {
+		pairs := make([]string, 0, len(entry.Env))
+		for k, v := range entry.Env {
+			pairs = append(pairs, mcpmerge.TomlQuote(k)+" = "+mcpmerge.TomlQuote(v))
+		}
+		sort.Strings(pairs)
+		lines = append(lines, "env = { "+strings.Join(pairs, ", ")+" }")
+	}
+	return strings.Join(lines, "\n")
+}

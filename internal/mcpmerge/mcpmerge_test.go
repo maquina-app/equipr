@@ -1,0 +1,170 @@
+package mcpmerge
+
+import (
+	"strings"
+	"testing"
+)
+
+// golden cases assert byte-for-byte preservation of unrelated content. The
+// expected "after" strings were produced by the editor itself and are frozen
+// here so any regression in surgical behavior fails the test.
+func TestSetJSONAddsKeyPreservingOthers(t *testing.T) {
+	before := `{
+  "mcpServers": {
+    "existing": {
+      "command": "node",
+      "args": ["a.js"]
+    }
+  },
+  "topLevel": {
+    "keep": "me"
+  }
+}`
+	value := `{"args":["x","srv"],"command":"bun","env":{"K":"v"}}`
+	got, err := SetJSON([]byte(before), "mcpServers."+EscapeJSONPath("my-server"), []byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "mcpServers": {
+    "existing": {
+      "command": "node",
+      "args": ["a.js"]
+    }
+  ,"my-server":{"args":["x","srv"],"command":"bun","env":{"K":"v"}}},
+  "topLevel": {
+    "keep": "me"
+  }
+}`
+	if string(got) != want {
+		t.Fatalf("mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+func TestSetJSONNewFile(t *testing.T) {
+	value := `{"command":"bun","args":["x","srv"]}`
+	got, err := SetJSON(nil, "mcpServers."+EscapeJSONPath("my-server"), []byte(value))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"mcpServers":{"my-server":{"command":"bun","args":["x","srv"]}}}` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestSetJSONEscapesDottedName(t *testing.T) {
+	before := `{"mcpServers":{"a.b":{"command":"old"}},"x":1}`
+	got, err := SetJSON([]byte(before), "mcpServers."+EscapeJSONPath("a.b"), []byte(`{"command":"new"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != `{"mcpServers":{"a.b":{"command":"new"}},"x":1}` {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestSetTOMLTableReplacePreservesOthers(t *testing.T) {
+	before := `# top comment
+[model]
+provider = "openai"
+
+[mcp_servers.other]
+command = "node"
+args = ["o.js"]
+# inline comment kept
+
+[mcp_servers.my-server]
+command = "old"
+
+[another]
+x = 1
+`
+	got, err := SetTOMLTable([]byte(before), "[mcp_servers.my-server]",
+		"command = \"new\"\nargs = [\"a\", \"b\"]\nenv = { \"K\" = \"v\" }")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `# top comment
+[model]
+provider = "openai"
+
+[mcp_servers.other]
+command = "node"
+args = ["o.js"]
+# inline comment kept
+
+[mcp_servers.my-server]
+command = "new"
+args = ["a", "b"]
+env = { "K" = "v" }
+
+[another]
+x = 1
+`
+	if string(got) != want {
+		t.Fatalf("mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+func TestSetTOMLTableAppends(t *testing.T) {
+	before := `[model]
+provider = "openai"
+`
+	got, err := SetTOMLTable([]byte(before), "[mcp_servers.fresh]", "command = \"fresh\"")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[model]
+provider = "openai"
+
+[mcp_servers.fresh]
+command = "fresh"
+`
+	if string(got) != want {
+		t.Fatalf("mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+func TestSetTOMLTableEmptyFile(t *testing.T) {
+	got, err := SetTOMLTable(nil, "[mcp_servers.fresh]", "command = \"fresh\"")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "[mcp_servers.fresh]\ncommand = \"fresh\"\n" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestTomlQuote(t *testing.T) {
+	cases := map[string]string{
+		`simple`:   `"simple"`,
+		`has "q"`:  `"has \"q\""`,
+		`a\b`:      `"a\\b"`,
+		"tab\tend": `"tab\tend"`,
+	}
+	for in, want := range cases {
+		if got := TomlQuote(in); got != want {
+			t.Errorf("TomlQuote(%q) = %s, want %s", in, got, want)
+		}
+	}
+}
+
+func TestEscapeJSONPath(t *testing.T) {
+	if got, want := EscapeJSONPath("a.b:c"), `a\.b\:c`; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+	if got, want := EscapeJSONPath("plain-name"), `plain-name`; got != want {
+		t.Fatalf("got %q want %q", got, want)
+	}
+}
+
+func TestCRLFPreserved(t *testing.T) {
+	before := "[model]\r\nprovider = \"openai\"\r\n"
+	got, err := SetTOMLTable([]byte(before), "[mcp_servers.x]", "command = \"c\"")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "[model]\r\n") {
+		t.Fatalf("CRLF in untouched lines lost: %q", got)
+	}
+}

@@ -102,7 +102,7 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return err
 	}
 	if len(components) == 0 {
-		return fmt.Errorf("plugin %q has no installable skill/command components", pid)
+		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
 	}
 
 	res, err := install.Run(install.Params{
@@ -145,7 +145,12 @@ func resolveComponents(cmd *cobra.Command, plugin *model.Plugin, compName string
 				return []model.Component{c}, nil
 			}
 		}
-		return nil, fmt.Errorf("no skill or command named %q in plugin %q", compName, plugin.Name)
+		for _, m := range plugin.MCPServers {
+			if m.Name == compName {
+				return []model.Component{{Type: model.ComponentMCP, Name: m.Name}}, nil
+			}
+		}
+		return nil, fmt.Errorf("no skill, command, or MCP server named %q in plugin %q", compName, plugin.Name)
 	}
 	return ui.SelectComponents(plugin)
 }

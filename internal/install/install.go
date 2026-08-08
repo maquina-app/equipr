@@ -58,8 +58,13 @@ func Run(p Params) (*Result, error) {
 				placement, err = a.InstallSkill(p.Home, p.SourceDir, c)
 			case model.ComponentCommand:
 				placement, err = a.InstallCommand(p.Home, p.SourceDir, c)
+			case model.ComponentMCP:
+				entry, ok := mcpByName(p.Plugin.MCPServers, c.Name)
+				if !ok {
+					return nil, fmt.Errorf("MCP server %q not found in plugin %q", c.Name, p.Plugin.Name)
+				}
+				placement, err = a.InstallMCP(p.Home, entry)
 			default:
-				// MCP servers are handled in Phase 3; skip for now.
 				continue
 			}
 			if err != nil {
@@ -106,6 +111,16 @@ func filterOut(recs []*state.InstallRecord, sourceID, plugin string) []*state.In
 
 func installedRecords(recs []*state.InstallRecord) []*state.InstallRecord {
 	return recs
+}
+
+// mcpByName finds an MCPEntry by name in a plugin's server list.
+func mcpByName(servers []model.MCPEntry, name string) (model.MCPEntry, bool) {
+	for _, s := range servers {
+		if s.Name == name {
+			return s, true
+		}
+	}
+	return model.MCPEntry{}, false
 }
 
 // timeNow is a variable so tests can override it.
