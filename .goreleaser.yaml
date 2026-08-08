@@ -6,7 +6,7 @@
 #   4. .deb + .rpm packages via the built-in nfpm
 #
 # Releases are cut MANUALLY and locally from a Mac with `goreleaser release
-# --clean` (see docs/RELEASING.md). There is deliberately no release CI workflow
+# --clean` (see CLAUDE.md → Release procedure). There is deliberately no release CI workflow
 # (the old .github/workflows/release.yml was removed). The GitHub Release is
 # published to this same repo (maquina-app/equipr).
 #

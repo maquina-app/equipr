@@ -44,7 +44,7 @@ func IDFromOrigin(origin string) string {
 }
 
 // marketplaceJSON is the subset of the Claude Code marketplace schema equipr
-// reads (docs/ap-vs-marketplace.md §8).
+// reads (§8).
 type marketplaceJSON struct {
 	Name    string `json:"name"`
 	Plugins []struct {

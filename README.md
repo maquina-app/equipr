@@ -16,9 +16,8 @@ own: every write into a shared agent config file (`~/.claude.json`,
 `~/.config/mcp/mcp.json`) is a targeted single-key merge, so every unrelated
 byte is preserved.
 
-> Spec: `docs/equipr-build-brief.md` is the authoritative functional spec.
-> `PLAN.md` tracks implementation status; `docs/IMPLEMENTATION_PLAN.md` is the
-> task breakdown.
+> `CLAUDE.md` (symlinked as `AGENTS.md`) is the living development log —
+> constraints, gotchas, and per-phase decisions.
 
 ## Install
 
@@ -180,7 +179,7 @@ no release CI workflow. A release publishes cross-platform binaries, a Homebrew
 cask, `.deb`/`.rpm` packages, and `install.sh`; macOS binaries are ad-hoc
 codesigned so they run on Apple Silicon.
 
-See [docs/RELEASING.md](docs/RELEASING.md) for the full procedure. The goreleaser
+See `CLAUDE.md` → **Release procedure** for the full steps. The goreleaser
 setup mirrors `maquina-app/recuerd0-cli`.
 
 ## Installing a release

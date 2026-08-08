@@ -18,7 +18,7 @@ import (
 const MechanismConfig Mechanism = "config"
 
 // MCPConfigPath returns the agent's global MCP config file for a $HOME, per
-// docs/agent-locations.md §5.
+// §5.
 func (a *Agent) MCPConfigPath(home string) string {
 	switch a.ID {
 	case ClaudeCode:

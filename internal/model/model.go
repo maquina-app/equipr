@@ -1,5 +1,5 @@
 // Package model defines the core domain types for equipr: sources, plugins,
-// and their components. See docs/equipr-build-brief.md (authoritative spec).
+// and their components. See CLAUDE.md for the spec.
 package model
 
 import "time"

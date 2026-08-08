@@ -8,7 +8,7 @@ import (
 )
 
 // mcpJSON is the mcp.json shape equipr reads from a plugin. AP uses mcp.json
-// at plugin root (docs/ap-vs-marketplace.md §6.1); Claude Code may also carry
+// at plugin root (§6.1); Claude Code may also carry
 // servers here or inline in plugin.json.
 type mcpJSON struct {
 	MCPServers map[string]struct {

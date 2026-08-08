@@ -1,5 +1,5 @@
 // Command equipr is a CLI for equipping coding agents with skills, commands,
-// and MCP servers. See docs/equipr-build-brief.md for the spec.
+// and MCP servers. See CLAUDE.md for the spec.
 package main
 
 import (
