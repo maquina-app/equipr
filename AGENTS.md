@@ -113,6 +113,32 @@ internal/ui         # huh-based prompts
   drops their install record and reports it, but leaves any installed files in
   place (cleanup is `uninstall`/`doctor`, Phase 5).
 
+## Phase 5 decisions (flagged — see HANDOFF.md for detail)
+
+- `[RESOLVED Phase 5]` **`remove` vs `uninstall` split**: `remove <source-id>`
+  removes a source from sources.json. Without `--purge` it leaves install records
+  (orphaned) and installed files in place so `doctor` can flag them (§13). With
+  `--purge` it also drops the source's records, removes the installed targets
+  (including MCP config keys via `agent.RemoveMCP`), and deletes the cached
+  clone (`LocalDir`). `uninstall <source>/<plugin>[:<component>]` removes a
+  plugin/component's installed files + records and works purely from
+  installs.json, so it succeeds even after the source was removed.
+- `[RESOLVED Phase 5]` **MCP removal is a surgical single-key deletion**, the
+  mirror of install: `mcpmerge.DeleteJSON` (sjson `DeleteBytes`) + hand-rolled
+  `DeleteTOMLTable` (removes the table + surrounding blank separators, returns
+  an empty doc when the file becomes blank). `agent.RemoveMCP` routes per agent.
+  sjson leaves an empty parent object (`"mcpServers":{}`) when the last server
+  is removed — valid, harmless, accepted.
+- `[RESOLVED Phase 5]` **`--on-conflict` is now threaded through `install.Run`**
+  (it used to always overwrite). It shares one `resolvePolicy` resolver with
+  update. A skipped install conflict **keeps the prior record** (mirrors update's
+  ChangeConflictSkipped) rather than dropping it. Pre-install detection uses new
+  `agent.TargetPath`; MCP is excluded (targeted merge is idempotent).
+- `[RESOLVED Phase 5]` **doctor is read-only** and checks the three §13 cases:
+  orphaned-record (source no longer registered), vanished-config-dir (the agent's
+  ConfigDir is gone), broken-symlink (a recorded symlink's Readlink destination
+  no longer exists). CLI prints issues but exits 0 (exit codes are Phase 6).
+
 ## Spec detail recovered from the build brief (source of truth)
 
 - **Commands:** add, list, list <source-id>, show, install
@@ -161,17 +187,13 @@ tree clean between phases.
 
 ---
 
-## HANDOFF — continue from Phase 5 (remove/uninstall/doctor + conflicts)
+## HANDOFF — continue from Phase 6 (scripting/polish)
 
-**Where we are (all committed, `go vet`/`go test -race` green):** Phases 0
-(scaffold), 1 (model/source/fetchr/version/config + add/list/show), 2
-(agent/skill-command install/state/ui/install orchestration), 3 (MCP server
-install via `internal/mcpmerge` + per-agent `agent.InstallMCP`), and **4 (update
-propagation)** are DONE. Phase 4 added `install.Update` (six §11 steps),
-`install.Status` (read-only), CLI `equipr update` (`--dry-run`,
-`--on-conflict=prompt|overwrite|skip|fail`) and `equipr status`, and
-`ui.ConfirmOverwrite`. See PLAN.md session log + AGENTS.md gotchas for the
-decisions flagged.
+**Where we are (all committed, `go vet`/`go test -race` green):** Phases 0–5
+are DONE. Phase 5 added `remove`/`uninstall`/`doctor` (with `--purge`),
+`agent.RemoveMCP` + `mcpmerge.DeleteJSON`/`DeleteTOMLTable`, and threaded
+`--on-conflict` through `install.Run` (shared `resolvePolicy`). See PLAN.md
+session log + AGENTS.md Phase 5 decisions for detail.
 
 **How to verify current state:**
 ```
@@ -191,26 +213,31 @@ export HOME=$PWD/sandbox/home XDG_CONFIG_HOME=$PWD/sandbox/config \
 ./equipr add $PWD/sandbox/fixture
 ./equipr install fixture/demo:demo -a claude-code -a pi
 ./equipr status
-# bump fixture to 2.0.0, commit, then:
-./equipr update --dry-run   # reports would-update, writes nothing
-./equipr update             # re-applies everywhere
-./equipr status
+./equipr doctor          # No issues found
+./equipr remove fixture
+./equipr doctor          # 2 orphaned-record
+./equipr uninstall fixture/demo
+./equipr remove fixture --purge   # only if re-added; drops records + files + cache
+# re-add+reinstall, edit a target, then:
+./equipr install ... --on-conflict=skip|overwrite|fail
 ```
+Gotcha: `sandbox/` gets a read-only module cache under `sandbox/home` (go run).
+Before reusing: `chmod -R u+w sandbox && rm -rf sandbox/home ...`. `sandbox/` is
+gitignored — never `git add -A` blindly.
 
-**Next: Phase 5 — remove/uninstall/doctor + conflict handling polish.** See
-docs/IMPLEMENTATION_PLAN.md. `install.Run`/`Update` already filter/keep records;
-`--on-conflict` across install+update is partially wired (install always
-overwrites; update handles prompt/overwrite/skip/fail). `doctor` needs
-broken-symlink / vanished-config-dir / orphaned-record detection (§13); `remove`
-and `uninstall` need `--purge` semantics.
+**Next: Phase 6 — scripting/polish.** See docs/IMPLEMENTATION_PLAN.md:
+`--json` output across list/show/status; exit codes (§14); `--yes`; README with
+real usage; reconcile `equipr --help` against spec §13; ensure every command
+has at least one test.
 
 **Key decisions made so far (don't relitigate unless asked):** module path
 `github.com/maquina-app/equipr`; build brief is the spec (no equipr-spec.md);
 agent detection = config-dir existence under $HOME; `sandbox/` is gitignored;
 installs.json under state dir; records carry content hash for conflicts; MCP
-mechanism is a new `config` mechanism; sjson inserts new JSON keys compactly
-(valid, unrelated bytes preserved); update = six steps (reconstructed, flagged);
-`--dry-run` re-fetches cache but writes nothing; conflict detection is
-mechanism-aware (copy=hash, symlink=detached); MCP records skip the conflict
-prompt; upstream-removed components become `obsolete` (record dropped, files
-left for Phase 5).
+mechanism is a new `config` mechanism; sjson inserts/deletes new JSON keys
+surgically (valid; unrelated bytes preserved; a last key leaves an empty parent
+object); update = six steps (reconstructed, flagged); `--dry-run` re-fetches
+cache but writes nothing; conflict detection is mechanism-aware (copy=hash,
+symlink=detached); MCP records skip the conflict prompt; upstream-removed
+components become `obsolete`; remove-without-purge leaves orphaned records for
+doctor; skipped install conflicts keep the prior record.

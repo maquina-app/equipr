@@ -1,0 +1,95 @@
+package install
+
+import (
+	"fmt"
+	"os"
+
+	"github.com/maquina-app/equipr/internal/agent"
+	"github.com/maquina-app/equipr/internal/config"
+	"github.com/maquina-app/equipr/internal/state"
+)
+
+// DoctorIssue describes one health problem found by `equipr doctor` (spec §13).
+type DoctorIssue struct {
+	// Kind is one of "orphaned-record", "vanished-config-dir", "broken-symlink".
+	Kind string
+	// Record is the install record the issue concerns (nil for none).
+	Record *state.InstallRecord
+	// Detail is a human-readable explanation.
+	Detail string
+}
+
+// DoctorParams configures `equipr doctor`.
+type DoctorParams struct {
+	Home    string
+	State   *state.Store
+	Sources *config.SourcesStore
+}
+
+// Doctor scans every recorded install for the three §13 failure classes:
+//
+//  1. orphaned-record:    the record's source is no longer in sources.json
+//     (e.g. `equipr remove` without --purge).
+//  2. vanished-config-dir: the target agent's config dir no longer exists under
+//     $HOME (the agent was removed/uninstalled after we installed into it).
+//  3. broken-symlink:      a recorded symlink target resolves to a path that
+//     no longer exists (the source moved / cache was cleaned).
+//
+// It is read-only: it never fetches, writes, or prompts.
+func Doctor(p DoctorParams) ([]DoctorIssue, error) {
+	recs, err := p.State.Load()
+	if err != nil {
+		return nil, err
+	}
+	sources, err := p.Sources.Load()
+	if err != nil {
+		return nil, err
+	}
+	registered := map[string]bool{}
+	for _, s := range sources {
+		registered[s.ID] = true
+	}
+
+	var issues []DoctorIssue
+	for _, r := range recs {
+		if !registered[r.SourceID] {
+			issues = append(issues, DoctorIssue{
+				Kind:   "orphaned-record",
+				Record: r,
+				Detail: fmt.Sprintf("%s/%s (%s) has source %q which is no longer registered (equipr remove without --purge)",
+					r.Plugin, r.Component, r.Agent, r.SourceID),
+			})
+		}
+
+		a, err := agent.ByID(agent.ID(r.Agent))
+		if err != nil {
+			continue // unknown agent id in record; nothing more to check
+		}
+		cfgDir := a.ConfigDir(p.Home)
+		if !dirExists(cfgDir) {
+			issues = append(issues, DoctorIssue{
+				Kind:   "vanished-config-dir",
+				Record: r,
+				Detail: fmt.Sprintf("%s/%s (%s) targets agent %s whose config dir %s no longer exists",
+					r.Plugin, r.Component, r.Agent, r.Agent, cfgDir),
+			})
+		}
+
+		if r.Mechanism == string(agent.MechanismSymlink) && isSymlink(r.Target) {
+			if dest, err := os.Readlink(r.Target); err == nil && !pathExists(dest) {
+				issues = append(issues, DoctorIssue{
+					Kind:   "broken-symlink",
+					Record: r,
+					Detail: fmt.Sprintf("%s/%s (%s) symlink %s -> %s is broken",
+						r.Plugin, r.Component, r.Agent, r.Target, dest),
+				})
+			}
+		}
+	}
+	return issues, nil
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
+}

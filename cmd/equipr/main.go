@@ -47,10 +47,6 @@ func stubbed(name string) *cobra.Command {
 	}
 }
 
-func newRemoveCmd() *cobra.Command    { return stubbed("remove") }
-func newUninstallCmd() *cobra.Command { return stubbed("uninstall") }
-func newDoctorCmd() *cobra.Command    { return stubbed("doctor") }
-
 func main() {
 	if err := newRootCmd().Execute(); err != nil {
 		os.Exit(1)

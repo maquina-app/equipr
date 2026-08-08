@@ -1,4 +1,4 @@
-# HANDOFF — start a new session at Phase 5
+# HANDOFF — start a new session at Phase 6
 
 This file is the entry point for a brand-new session resuming `equipr`.
 Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
@@ -12,23 +12,19 @@ Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
 
 ## Where we are
 
-**Phases 0–4 are DONE and committed** (working tree clean, `go vet` /
+**Phases 0–5 are DONE and committed** (working tree clean, `go vet` /
 `go test ./... -race` green):
 
-- **Phase 0** scaffold (cobra CLI, stubs)
-- **Phase 1** model / source detection+parse / fetchr git / version cascade /
-  config XDG + sources.json / `add`, `list`, `show`
-- **Phase 2** agent detection + skill/command install (`install.Run`), state
-  (installs.json + flock), ui multi-select, copy/symlink policy per §10.2
-- **Phase 3** MCP server install (`internal/mcpmerge` surgical JSON/TOML
-  editors + `agent.InstallMCP`, per-agent config shape)
-- **Phase 4** update propagation — `install.Update` (six §11 steps),
-  `install.Status` (read-only), CLI `equipr update` (`--dry-run`,
-  `--on-conflict=prompt|overwrite|skip|fail`) + `equipr status`,
-  `ui.ConfirmOverwrite`
+- **Phase 0** scaffold · **Phase 1** model/source/fetchr/version/config + add/list/show
+- **Phase 2** agent detection + skill/command install (§10.2 copy/symlink, §9.4 SKILL.md)
+- **Phase 3** MCP server install (`internal/mcpmerge` surgical JSON/TOML + `agent.InstallMCP`)
+- **Phase 4** update propagation (`install.Update` six §11 steps, `--dry-run`, `equipr status`)
+- **Phase 5** remove/uninstall/doctor + conflicts — `install.RemoveSource` (with
+  `--purge`), `install.Uninstall`, `install.Doctor` (three §13 cases),
+  `agent.RemoveMCP` + `mcpmerge.DeleteJSON`/`DeleteTOMLTable`, and `--on-conflict`
+  threaded through `install.Run` (shared `resolvePolicy`).
 
-**Next: Phase 5 — remove / uninstall / doctor + conflict handling polish.**
-See the Phase 5 task list below.
+**Next: Phase 6 — scripting/polish.**
 
 ---
 
@@ -56,10 +52,13 @@ export HOME=$PWD/sandbox/home XDG_CONFIG_HOME=$PWD/sandbox/config \
 ./equipr add $PWD/sandbox/fixture
 ./equipr install fixture/demo:demo -a claude-code -a pi
 ./equipr status                     # both ok (copy + symlink)
-# bump fixture to 2.0.0 + commit, then:
-./equipr update --dry-run           # reports would-update, writes nothing
-./equipr update                     # re-applies everywhere
-./equipr status
+./equipr doctor                     # No issues found
+./equipr remove fixture
+./equipr doctor                     # 2 orphaned-record
+./equipr uninstall fixture/demo     # still works on orphaned records
+./equipr remove fixture --purge     # (if re-added) drops records + files + cache
+# re-add + reinstall, edit a target, then:
+./equipr install fixture/demo:demo -a claude-code --on-conflict=skip|overwrite|fail
 ```
 
 Gotcha: `sandbox/` gets a read-only module cache under `sandbox/home` (go run).
@@ -68,72 +67,58 @@ Before reusing that path: `chmod -R u+w sandbox && rm -rf sandbox/home ...`.
 
 ---
 
-## Phase 5 — task list (from docs/IMPLEMENTATION_PLAN.md)
+## Phase 6 — task list (from docs/IMPLEMENTATION_PLAN.md)
 
-- [ ] `equipr remove` (source) and `equipr uninstall` (plugin/component).
-- [ ] `equipr doctor` (§13): flags a **broken symlink**, a **target agent whose
-      config dir disappeared**, and an **orphaned install record** after
-      `equipr remove` without `--purge`.
-- [ ] Full `--on-conflict` flag behavior (§10.3) across **install** and update.
-- [ ] `--purge` semantics for remove.
-- [ ] Tests for the three doctor cases above.
+- [ ] `--json` output across `list`/`show`/`status`.
+- [ ] Exit codes per §14 (exact numbers not in the brief — pick sensible ones and document).
+- [ ] `--yes` behavior (skip confirmations).
+- [ ] README with real usage examples.
+- [ ] Reconcile `equipr --help` against the full command reference in spec §13.
+- [ ] Ensure every command in the spec reference exists, is documented in `--help`,
+      and has at least one test.
 
-**Phase 5 DoD:** `equipr doctor` correctly flags a broken symlink, a target
-agent whose config dir disappeared, and an orphaned install record after
-`equipr remove` without `--purge`.
+**Phase 6 DoD:** every command in the spec's command reference exists, is
+documented in `--help`, and has at least one test.
 
-### Notes / hooks already in place (from Phase 4)
+### Notes / hooks already in place
 
-- `install.Run` already filters out records for a (source, plugin) on re-install
-  (`filterOut`); a `remove`/`uninstall` orchestration can reuse that idea.
-- `install.Status` already classifies records as `ok`/`modified`/`missing` and
-  detects detached symlinks (`isSymlink`) — doctor can reuse/report these.
-- `update` already handles `--on-conflict` (prompt/overwrite/skip/fail) and
-  drops `obsolete` records (upstream removed) **but leaves installed files in
-  place** — that cleanup is `uninstall`/`doctor`'s job.
-- `--on-conflict` is NOT yet wired into `install.Run` (install currently always
-  overwrites a target). Phase 5 should thread it through install too.
-- Records carry `SourceID`, `Plugin`, `Component`, `ComponentType`, `Agent`,
-  `Mechanism`, `Target`, `SourcePath`, `Hash`.
+- All ten commands are registered in `cmd/equipr/main.go` (add, list, show,
+  install, update, remove, uninstall, doctor, status). `equipr --help` is
+  close to complete.
+- `list`/`show`/`status` currently render text tables only. `status` already
+  computes `StatusEntry` (ok/modified/missing per record) — a natural `--json`
+  payload.
+- `--on-conflict` and `--dry-run` exist on update; `--on-conflict`, `--agent`,
+  `--component`, `--mechanism` on install; `--purge` on remove. `--yes` is not
+  implemented anywhere yet.
+- `stubbed()` in `main.go` is now unused (all commands are real) — remove it.
 
 ---
 
 ## Key decisions made so far (do NOT relitigate unless the user asks)
 
 - **The build brief (`docs/equipr-build-brief.md`) IS the authoritative spec** —
-  there is no `equipr-spec.md` and none will be provided. Where the brief is
-  thin, make reasonable choices, implement them, and **flag the decision** in
-  AGENTS.md + the commit.
+  there is no `equipr-spec.md` and none will be provided.
 - Agent detection = config-dir existence under `$HOME`.
 - `sandbox/` is gitignored; never `git add -A` blindly.
-- `installs.json` + `sources.json` live under the equipr state dir; lock is
+- `installs.json` + `sources.json` under the equipr state dir; lock is
   `$XDG_STATE_HOME/equipr/equipr.lock` (gofrs/flock).
 - Records carry a content `Hash` for conflict detection.
 - MCP mechanism is a new `config` mechanism (not copy/symlink).
-- sjson inserts new JSON keys compactly (valid; unrelated bytes preserved);
-  the touched region is not reformatted.
 - Copy/symlink policy is **fixed per agent** (§10.2): copy for claude-code/codex,
-  symlink for opencode/pi (individual-component symlinks only, never whole-dir).
-  `--mechanism` is an explicit override, not the default logic.
-
-### Phase 4 decisions (flagged — see AGENTS.md for detail)
-
-- The "six update steps" are **reconstructed** (spec §11 not spelled out).
-- `update --dry-run` **still re-fetches the equipr cache clone** (so it can
-  report would-update v1→v2) but writes nothing to installs.json / sources.json /
-  agent skills / agent configs and never prompts. `status` is fully read-only.
-- Conflict detection is **mechanism-aware**: copy = hash(installed target) vs
-  record.Hash; symlink = target **detached** from source (content-hash would
-  false-positive on every update).
-- `hashOf` resolves symlinks before hashing.
-- MCP records **skip the conflict prompt** on update (targeted single-key merge);
-  `status` checks MCP presence by a text token match in the config file.
+  symlink for opencode/pi (individual-component symlinks only).
+- Conflict detection is **mechanism-aware** (copy = hash compare; symlink = target
+  detached from source); MCP records skip the conflict prompt.
+- `remove` (no `--purge`) leaves orphaned records for `doctor`; `uninstall` works
+  from installs.json alone; skipped install conflicts keep the prior record.
+- update = six reconstructed §11 steps; `--dry-run` re-fetches cache but writes
+  nothing; `status` is fully read-only.
 
 ---
 
 ## Commit cadence
 
 Commit at each phase checkpoint (and meaningful sub-step), referencing the phase
-(e.g. `Phase 5: remove/uninstall`). Keep the working tree clean between phases.
+(e.g. `Phase 6: --json + exit codes`). Keep the working tree clean between phases.
 Update `PLAN.md` statuses + session log, and AGENTS.md gotchas/HANDOFF, at every
 checkpoint.

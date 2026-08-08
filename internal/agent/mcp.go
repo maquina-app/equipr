@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -65,6 +66,42 @@ func (a *Agent) InstallMCP(home string, entry model.MCPEntry) (*Installed, error
 		Target:        path,
 		SourcePath:    path,
 	}, nil
+}
+
+// RemoveMCP removes an MCP server entry the agent's global MCP config, again
+// as a targeted single-key deletion (every other byte preserved). It is a
+// no-op if the server is not present or the config file does not exist.
+func (a *Agent) RemoveMCP(home string, name string) error {
+	path := a.MCPConfigPath(home)
+	if path == "" {
+		return fmt.Errorf("no MCP config path for agent %q", a.ID)
+	}
+	raw, err := os.ReadFile(path)
+	if os.IsNotExist(err) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("read %s: %w", path, err)
+	}
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return nil
+	}
+
+	var out []byte
+	switch a.ID {
+	case ClaudeCode, Pi:
+		out, err = mcpmerge.DeleteJSON(raw, "mcpServers."+mcpmerge.EscapeJSONPath(name))
+	case OpenCode:
+		out, err = mcpmerge.DeleteJSON(raw, "mcp."+mcpmerge.EscapeJSONPath(name))
+	case Codex:
+		out, err = mcpmerge.DeleteTOMLTable(raw, "[mcp_servers."+name+"]")
+	default:
+		return fmt.Errorf("unknown agent %q", a.ID)
+	}
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, out, 0o644)
 }
 
 func (a *Agent) mergeMCP(raw []byte, entry model.MCPEntry) ([]byte, error) {

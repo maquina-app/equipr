@@ -168,3 +168,140 @@ func TestCRLFPreserved(t *testing.T) {
 		t.Fatalf("CRLF in untouched lines lost: %q", got)
 	}
 }
+
+// DeleteJSON removes only the named key, preserving every other byte.
+func TestDeleteJSONPreservesOthers(t *testing.T) {
+	before := `{
+  "mcpServers": {
+    "existing": {"command": "node"},
+    "gone": {"command": "bun"}
+  },
+  "topLevel": {"keep": "me"}
+}`
+	got, err := DeleteJSON([]byte(before), "mcpServers."+EscapeJSONPath("gone"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{
+  "mcpServers": {
+    "existing": {"command": "node"}
+  },
+  "topLevel": {"keep": "me"}
+}`
+	if string(got) != want {
+		t.Fatalf("mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// Deleting a path that is not present must leave the document unchanged.
+func TestDeleteJSONMissingIsNoop(t *testing.T) {
+	before := `{"mcpServers":{"a":{}},"x":1}`
+	got, err := DeleteJSON([]byte(before), "mcpServers."+EscapeJSONPath("nope"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != before {
+		t.Fatalf("got %s", got)
+	}
+}
+
+func TestDeleteJSONEscapedName(t *testing.T) {
+	before := `{"mcpServers":{"a.b":{"command":"x"}},"keep":true}`
+	got, err := DeleteJSON([]byte(before), "mcpServers."+EscapeJSONPath("a.b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"mcpServers":{},"keep":true}` // empty parent object is left in place (valid)
+	if string(got) != want {
+		t.Fatalf("got %s want %s", got, want)
+	}
+}
+
+// DeleteTOMLTable removes a middle table and its blank separator, leaving the
+// surrounding tables byte-for-byte intact.
+func TestDeleteTOMLTableMiddle(t *testing.T) {
+	before := `# top comment
+[model]
+provider = "openai"
+
+[mcp_servers.other]
+command = "node"
+args = ["o.js"]
+# keep me
+
+[mcp_servers.gone]
+command = "bun"
+
+[mcp_servers.stay]
+command = "keep"
+
+[another]
+x = 1
+`
+	got, err := DeleteTOMLTable([]byte(before), "[mcp_servers.gone]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `# top comment
+[model]
+provider = "openai"
+
+[mcp_servers.other]
+command = "node"
+args = ["o.js"]
+# keep me
+
+[mcp_servers.stay]
+command = "keep"
+
+[another]
+x = 1
+`
+	if string(got) != want {
+		t.Fatalf("mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// Deleting the last table must preserve everything before it, including the
+// trailing newline.
+func TestDeleteTOMLTableAtEnd(t *testing.T) {
+	before := `[model]
+provider = "openai"
+
+[mcp_servers.gone]
+command = "bun"
+`
+	got, err := DeleteTOMLTable([]byte(before), "[mcp_servers.gone]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `[model]
+provider = "openai"
+`
+	if string(got) != want {
+		t.Fatalf("mismatch\n--- got ---\n%s\n--- want ---\n%s", got, want)
+	}
+}
+
+// Deleting a table that is the whole document yields an empty file.
+func TestDeleteTOMLTableOnlyTable(t *testing.T) {
+	before := "[mcp_servers.gone]\ncommand = \"bun\"\n"
+	got, err := DeleteTOMLTable([]byte(before), "[mcp_servers.gone]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 0 {
+		t.Fatalf("got %q, want empty", got)
+	}
+}
+
+func TestDeleteTOMLTableAbsentIsNoop(t *testing.T) {
+	before := "[model]\nprovider = \"openai\"\n"
+	got, err := DeleteTOMLTable([]byte(before), "[mcp_servers.nope]")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != before {
+		t.Fatalf("got %q", got)
+	}
+}

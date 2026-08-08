@@ -20,11 +20,20 @@ import (
 type Params struct {
 	Home       string
 	State      *state.Store
-	Agents     []*agent.Agent   // target agents, already detected + selected
+	Agents     []*agent.Agent    // target agents, already detected + selected
 	Components []model.Component // components to install
 	SourceID   string
 	Plugin     *model.Plugin
 	SourceDir  string // local dir of the plugin's content
+
+	// Policy is how a locally-modified (or pre-existing) target is handled
+	// (spec §10.3 --on-conflict). It mirrors update's ConflictPolicy. When empty
+	// it defaults to ConflictPrompt.
+	Policy ConflictPolicy
+	// ConfirmConflict decides whether to overwrite a conflicting target under
+	// ConflictPrompt. It returns true to overwrite. When nil and Policy is
+	// prompt, conflicts resolve to skip (safe default for non-interactive use).
+	ConfirmConflict func(rec *state.InstallRecord) (bool, error)
 }
 
 // Result reports what was installed.
@@ -33,7 +42,10 @@ type Result struct {
 }
 
 // Run installs each component into each agent, then persists install records.
-// The lock is held for the whole operation.
+// The lock is held for the whole operation. Before overwriting a target that is
+// locally modified (or was not installed by us), the --on-conflict policy is
+// applied instead of silently overwriting. MCP components are excluded from the
+// conflict check (a targeted single-key merge only touches the key we own).
 func Run(p Params) (*Result, error) {
 	lock, err := p.State.Lock()
 	if err != nil {
@@ -45,13 +57,44 @@ func Run(p Params) (*Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Prior records for this source/plugin give us the last hash we recorded,
+	// so re-installs can tell a target we own (unchanged) from a local edit.
+	priorByKey := map[string]*state.InstallRecord{}
+	for _, r := range existing {
+		if r.SourceID == p.SourceID && r.Plugin == p.Plugin.Name {
+			priorByKey[recordKey(r)] = r
+		}
+	}
 	// Start from records not owned by this source/plugin so we don't duplicate
 	// on re-install.
 	kept := filterOut(existing, p.SourceID, p.Plugin.Name)
 
 	installed := make([]*agent.Installed, 0, len(p.Agents)*len(p.Components))
+	// Records preserved when a conflict is skipped (mirrors update: a declined
+	// overwrite leaves the prior record in place rather than dropping it).
+	var skipped []*state.InstallRecord
 	for _, a := range p.Agents {
 		for _, c := range p.Components {
+			// Conflict check: skip MCP (targeted single-key merge is idempotent).
+			if c.Type != model.ComponentMCP {
+				prior := priorByKey[componentKey(a.ID, c)]
+				target := a.TargetPath(p.Home, c)
+				if conflictAtInstall(prior, target, string(a.Mechanism)) {
+					overwrite, err := resolveInstallConflict(p, prior,
+						fmt.Sprintf("%s/%s (%s) - %s", p.Plugin.Name, c.Name, a.ID, target))
+					if err != nil {
+						return nil, err
+					}
+					if !overwrite {
+						// user declined / policy skip: leave target alone, keep its record
+						if prior != nil {
+							skipped = append(skipped, prior)
+						}
+						continue
+					}
+				}
+			}
+
 			var placement *agent.Installed
 			switch c.Type {
 			case model.ComponentSkill:
@@ -91,10 +134,61 @@ func Run(p Params) (*Result, error) {
 		kept = append(kept, rec)
 	}
 
+	kept = append(kept, skipped...)
+
 	if err := p.State.Save(kept); err != nil {
 		return nil, err
 	}
 	return &Result{Records: installedRecords(kept)}, nil
+}
+
+// conflictAtInstall reports whether installing into target would clobber a
+// locally-modified (or foreign) target. With a prior record we use the same
+// mechanism-aware check as update; without one, any existing target we'd
+// overwrite counts as a conflict.
+func conflictAtInstall(prior *state.InstallRecord, target, mechanism string) bool {
+	if prior != nil {
+		return localModified(prior)
+	}
+	return pathExists(target)
+}
+
+// resolveInstallConflict applies the --on-conflict policy to a pre-install
+// conflict, returning whether to overwrite.
+func resolveInstallConflict(p Params, rec *state.InstallRecord, label string) (bool, error) {
+	return resolvePolicy(p.Policy, func() (bool, error) {
+		if p.ConfirmConflict == nil {
+			return false, nil
+		}
+		return p.ConfirmConflict(rec)
+	}, label)
+}
+
+// resolvePolicy is the shared --on-conflict resolver used by install and update.
+func resolvePolicy(policy ConflictPolicy, confirm func() (bool, error), label string) (bool, error) {
+	switch policy {
+	case ConflictOverwrite:
+		return true, nil
+	case ConflictSkip:
+		return false, nil
+	case ConflictFail:
+		return false, fmt.Errorf("conflict on %s (use --on-conflict=overwrite|skip)", label)
+	case ConflictPrompt, "":
+		if confirm == nil {
+			return false, nil
+		}
+		return confirm()
+	default:
+		return false, fmt.Errorf("unknown --on-conflict policy %q", policy)
+	}
+}
+
+func recordKey(r *state.InstallRecord) string {
+	return r.Agent + "|" + string(r.ComponentType) + "|" + r.Component
+}
+
+func componentKey(aid agent.ID, c model.Component) string {
+	return string(aid) + "|" + string(c.Type) + "|" + c.Name
 }
 
 // filterOut returns records whose (source, plugin) do not match.

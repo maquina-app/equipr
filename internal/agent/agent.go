@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+
+	"github.com/maquina-app/equipr/internal/model"
 )
 
 // ID identifies a target agent.
@@ -93,6 +95,21 @@ func DetectByIDs(home string, ids []ID) ([]*Agent, error) {
 		out = append(out, a)
 	}
 	return out, nil
+}
+
+// TargetPath returns where a component would be installed for this agent,
+// without creating anything. It is used for pre-install conflict checks.
+func (a *Agent) TargetPath(home string, comp model.Component) string {
+	skills := a.SkillsDir(home)
+	switch comp.Type {
+	case model.ComponentSkill:
+		return filepath.Join(skills, comp.Name)
+	case model.ComponentCommand:
+		return filepath.Join(skills, comp.Name, "SKILL.md")
+	case model.ComponentMCP:
+		return a.MCPConfigPath(home)
+	}
+	return ""
 }
 
 // joinSkills is a helper for SkillsDir implementations.

@@ -7,21 +7,21 @@
 // reasonable reconstruction — the authoritative equipr-spec.md is not present,
 // so this is flagged in AGENTS.md):
 //
-//	1. Acquire the equipr state lock (§4, guards installs.json + config writes).
-//	2. Load install records and the sources registry.
-//	3. Lazy re-fetch: for every source that actually has install records, pull
-//	   fresh content (marketplace sources via git pull; AP local dirs are
-//	   re-scanned, or git-pulled when they are git repos). Sources with no
-//	   recorded installs are NOT fetched.
-//	4. Reload source metadata; per record, run the §10.3 local-modification
-//	   conflict check (compare the installed target's content hash to the
-//	   hash recorded at install time).
-//	5. Auto re-apply every recorded component to its agent using fresh content
-//	   (no separate apply step — confirmed for this spec). Locally-modified
-//	   targets follow the --on-conflict policy (prompt / overwrite / skip / fail)
-//	   instead of being silently overwritten.
-//	6. Persist updated installs.json (fresh hashes) and sources.json (fresh
-//	   versions), unless --dry-run.
+//  1. Acquire the equipr state lock (§4, guards installs.json + config writes).
+//  2. Load install records and the sources registry.
+//  3. Lazy re-fetch: for every source that actually has install records, pull
+//     fresh content (marketplace sources via git pull; AP local dirs are
+//     re-scanned, or git-pulled when they are git repos). Sources with no
+//     recorded installs are NOT fetched.
+//  4. Reload source metadata; per record, run the §10.3 local-modification
+//     conflict check (compare the installed target's content hash to the
+//     hash recorded at install time).
+//  5. Auto re-apply every recorded component to its agent using fresh content
+//     (no separate apply step — confirmed for this spec). Locally-modified
+//     targets follow the --on-conflict policy (prompt / overwrite / skip / fail)
+//     instead of being silently overwritten.
+//  6. Persist updated installs.json (fresh hashes) and sources.json (fresh
+//     versions), unless --dry-run.
 package install
 
 import (
@@ -73,11 +73,11 @@ const (
 
 // Change describes one recorded component's outcome during update.
 type Change struct {
-	SourceID  string
-	Plugin    string
-	Component string
-	Agent     string
-	Kind      ChangeKind
+	SourceID   string
+	Plugin     string
+	Component  string
+	Agent      string
+	Kind       ChangeKind
 	OldVersion string
 	NewVersion string
 }
@@ -292,22 +292,13 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 // target, returning whether to overwrite it. It returns an error for
 // ConflictFail (abort the whole update).
 func resolveConflict(p UpdateParams, rec *state.InstallRecord) (bool, error) {
-	switch p.Policy {
-	case ConflictOverwrite:
-		return true, nil
-	case ConflictSkip:
-		return false, nil
-	case ConflictFail:
-		return false, fmt.Errorf("conflict on %s/%s@%s: %s is locally modified (use --on-conflict=overwrite|skip)",
-			rec.Plugin, rec.Component, rec.Agent, rec.Target)
-	case ConflictPrompt, "":
+	label := fmt.Sprintf("%s/%s@%s (%s)", rec.Plugin, rec.Component, rec.Agent, rec.Target)
+	return resolvePolicy(p.Policy, func() (bool, error) {
 		if p.ConfirmConflict == nil {
 			return false, nil // safe default for tests / non-interactive
 		}
 		return p.ConfirmConflict(rec)
-	default:
-		return false, fmt.Errorf("unknown --on-conflict policy %q", p.Policy)
-	}
+	}, label)
 }
 
 // reapplyRecord re-installs one recorded component into its agent using fresh
@@ -383,6 +374,7 @@ func isGitRepo(dir string) bool {
 //   - symlink: a symlink IS the source, so its content changes when the source
 //     updates and can't signal a local edit; a local modification instead means
 //     the user detached the symlink (replaced it with a real dir/file).
+//
 // A missing target is not a conflict (update restores it).
 func localModified(rec *state.InstallRecord) bool {
 	if !pathExists(rec.Target) {

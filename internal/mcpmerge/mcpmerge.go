@@ -49,6 +49,20 @@ func SetJSON(raw []byte, path string, value []byte) ([]byte, error) {
 	return out, nil
 }
 
+// DeleteJSON removes the JSON value at path from raw and returns the resulting
+// document. Deleting a path that is not present is a no-op (the document is
+// returned unchanged). Every byte outside the removed value is preserved.
+func DeleteJSON(raw []byte, path string) ([]byte, error) {
+	if len(bytes.TrimSpace(raw)) == 0 {
+		return []byte("{}"), nil
+	}
+	out, err := sjson.DeleteBytes(raw, path)
+	if err != nil {
+		return nil, fmt.Errorf("mcpmerge: delete %q: %w", path, err)
+	}
+	return out, nil
+}
+
 // SetTOMLTable sets the table declared by header (e.g. "[mcp_servers.foo]") to
 // body, returning the merged TOML document. body is the table's contents
 // without a trailing header or newline.
@@ -61,7 +75,6 @@ func SetJSON(raw []byte, path string, value []byte) ([]byte, error) {
 // lines are preserved.
 func SetTOMLTable(raw []byte, header, body string) ([]byte, error) {
 	lines := strings.Split(string(raw), "\n")
-	trimEq := func(s string) string { return strings.TrimSpace(strings.TrimSuffix(s, "\r")) }
 	headerTrim := strings.TrimSpace(header)
 
 	idx := -1
@@ -113,6 +126,12 @@ func SetTOMLTable(raw []byte, header, body string) ([]byte, error) {
 	return []byte(b.String()), nil
 }
 
+// trimEq trims surrounding space and a trailing carriage return from a line,
+// so CRLF and indented documents compare cleanly.
+func trimEq(s string) string {
+	return strings.TrimSpace(strings.TrimSuffix(s, "\r"))
+}
+
 // isHeaderLine reports whether a trimmed line is a TOML table header, i.e. a
 // line that begins and ends with brackets (both "a" = [a] and "b" = [[b]]).
 func isHeaderLine(ts string) bool {
@@ -131,6 +150,62 @@ func nonBlank(lines []string) bool {
 		}
 	}
 	return false
+}
+
+// DeleteTOMLTable removes the table declared by header (e.g. "[mcp_servers.foo]")
+// from raw, preserving every byte outside that table. If the header is absent the
+// document is returned unchanged. Blank lines immediately surrounding the table
+// are absorbed so deleting a table does not leave a dangling blank separator; a
+// document that becomes entirely blank is returned as an empty (zero-byte) doc.
+func DeleteTOMLTable(raw []byte, header string) ([]byte, error) {
+	doc := string(raw)
+	lines := strings.Split(doc, "\n")
+	headerTrim := strings.TrimSpace(header)
+
+	idx := -1
+	for i, ln := range lines {
+		if trimEq(ln) == headerTrim {
+			idx = i
+			break
+		}
+	}
+	if idx == -1 {
+		return raw, nil // table absent: nothing to delete
+	}
+
+	// start: absorb any blank lines immediately preceding the header.
+	start := idx
+	for start > 0 && strings.TrimSpace(lines[start-1]) == "" {
+		start--
+	}
+
+	// end: first header line after idx, or EOF.
+	end := len(lines)
+	for i := idx + 1; i < len(lines); i++ {
+		if isHeaderLine(trimEq(lines[i])) {
+			end = i
+			break
+		}
+	}
+	// absorb blank lines between the table body and the next header (or EOF).
+	for end-1 > idx && strings.TrimSpace(lines[end-1]) == "" {
+		end--
+	}
+
+	remaining := make([]string, 0, len(lines)-(end-start))
+	remaining = append(remaining, lines[:start]...)
+	remaining = append(remaining, lines[end:]...)
+	out := strings.Join(remaining, "\n")
+
+	// Preserve a trailing newline when the original document had one and the
+	// removed table sat at the very end.
+	if strings.HasSuffix(doc, "\n") && !strings.HasSuffix(out, "\n") && strings.TrimSpace(out) != "" {
+		out += "\n"
+	}
+	if strings.TrimSpace(out) == "" {
+		return []byte{}, nil
+	}
+	return []byte(out), nil
 }
 
 // TomlQuote wraps s in a TOML basic (double-quoted) string, escaping the

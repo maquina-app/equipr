@@ -73,11 +73,11 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 ## Phase 5 — Remove/uninstall/doctor + conflicts
 | Task | Status |
 |------|--------|
-| remove / uninstall | ⬜ |
-| doctor | ⬜ |
-| --on-conflict behavior | ⬜ |
-| --purge | ⬜ |
-| **Phase 5 DoD** | ⬜ |
+| remove / uninstall | ✅ |
+| doctor | ✅ |
+| --on-conflict behavior | ✅ |
+| --purge | ✅ |
+| **Phase 5 DoD** | ✅ |
 
 ## Phase 6 — Scripting/polish
 | Task | Status |
@@ -137,3 +137,18 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
   Verified end-to-end against a local AP git fixture (add → install into
   claude+pi → bump → dry-run → update → status → conflict policies). All green
   with -race.
+- **Session 5**: Implemented **Phase 5** (remove/uninstall/doctor + conflicts):
+  `install.RemoveSource` (source registry + `--purge`: drops records, removes
+  installed targets incl. MCP config keys, deletes cache clone), `install.Uninstall`
+  (plugin/component, works on orphaned records, operates purely from installs.json),
+  `install.Doctor` (three §13 cases: orphaned-record after remove-without-purge,
+  vanished-config-dir, broken-symlink). Added `mcpmerge.DeleteJSON` (sjson) +
+  hand-rolled `DeleteTOMLTable`, and `agent.RemoveMCP` to reverse an MCP merge
+  surgically. Threaded `--on-conflict` into `install.Run` via a shared
+  `resolvePolicy` (previously install always overwrote), added `agent.TargetPath`
+  for pre-install conflict detection, and made a skipped install conflict keep
+  the prior record (mirrors update). CLI: real `remove`/`uninstall`/`doctor`
+  commands + `install --on-conflict`. Tests: doctor three cases, remove/uninstall/
+  purge, mcpmerge delete golden files, agent RemoveMCP golden, install conflict
+  policy. Verified end-to-end (doctor clean/orphaned/vanished/broken, purge, and
+  all four install conflict modes). All green with -race.

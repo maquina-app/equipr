@@ -11,13 +11,15 @@ import (
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/install"
 	"github.com/maquina-app/equipr/internal/model"
+	"github.com/maquina-app/equipr/internal/state"
 	"github.com/maquina-app/equipr/internal/ui"
 )
 
 type installOptions struct {
-	agents    []string
-	component string
-	mechanism string
+	agents     []string
+	component  string
+	mechanism  string
+	onConflict string
 }
 
 func newInstallCmd() *cobra.Command {
@@ -33,6 +35,8 @@ func newInstallCmd() *cobra.Command {
 	cmd.Flags().StringSliceVarP(&opts.agents, "agent", "a", nil, "target agent(s) (claude-code, codex, opencode, pi); repeatable")
 	cmd.Flags().StringVarP(&opts.component, "component", "c", "", "install only this component (skill/command name)")
 	cmd.Flags().StringVar(&opts.mechanism, "mechanism", "", "override install mechanism (copy|symlink)")
+	cmd.Flags().StringVar(&opts.onConflict, "on-conflict", "prompt",
+		"how to handle a locally-modified target: prompt|overwrite|skip|fail")
 	return cmd
 }
 
@@ -106,13 +110,15 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 	}
 
 	res, err := install.Run(install.Params{
-		Home:       home,
-		State:      a.installs,
-		Agents:     targets,
-		Components: components,
-		SourceID:   src.ID,
-		Plugin:     plugin,
-		SourceDir:  srcDir,
+		Home:            home,
+		State:           a.installs,
+		Agents:          targets,
+		Components:      components,
+		SourceID:        src.ID,
+		Plugin:          plugin,
+		SourceDir:       srcDir,
+		Policy:          install.ConflictPolicy(opts.onConflict),
+		ConfirmConflict: installConfirm(),
 	})
 	if err != nil {
 		return err
@@ -129,6 +135,18 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		cmd.Printf("  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
 	}
 	return nil
+}
+
+// installConfirm returns the conflict-confirmation callback for install. It
+// receives nil for a pre-existing target with no prior record.
+func installConfirm() func(rec *state.InstallRecord) (bool, error) {
+	return func(rec *state.InstallRecord) (bool, error) {
+		label := "an existing target would be overwritten"
+		if rec != nil {
+			label = fmt.Sprintf("%s/%s (%s) is locally modified — %s", rec.Plugin, rec.Component, rec.Agent, rec.Target)
+		}
+		return ui.ConfirmOverwrite(label)
+	}
 }
 
 // resolveComponents picks which components to install. If compName is given it
