@@ -42,8 +42,23 @@ func TestInstallConflictPolicy(t *testing.T) {
 	if !hasRecord(t, st, "test", "demo", "claude-code") {
 		t.Fatal("claude record dropped after conflict skip")
 	}
-	if len(res.Records) != 4 {
-		t.Fatalf("after skip records = %d, want 4", len(res.Records))
+	// Result.Records reports only what this run installed: the skipped
+	// claude-code placement is absent, the other three agents are present.
+	if len(res.Records) != 3 {
+		t.Fatalf("run installed %d record(s), want 3 (claude-code skipped)", len(res.Records))
+	}
+	for _, r := range res.Records {
+		if r.Agent == "claude-code" {
+			t.Error("skipped claude-code placement reported as installed")
+		}
+	}
+	// The manifest still holds all four: three fresh plus the preserved one.
+	all, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all) != 4 {
+		t.Fatalf("manifest holds %d record(s), want 4", len(all))
 	}
 
 	// Policy overwrite: fresh content re-applied.

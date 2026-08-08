@@ -38,9 +38,9 @@ func runUninstall(cmd *cobra.Command, target string) error {
 	if jsonFlag(cmd) {
 		return writeJSON(cmd, map[string]any{"removed": res.Removed})
 	}
-	cmd.Printf("Uninstalled %d record(s):\n", len(res.Removed))
+	outf(cmd, "Uninstalled %d record(s):\n", len(res.Removed))
 	for _, r := range res.Removed {
-		cmd.Printf("  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
+		outf(cmd, "  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
 	}
 	return nil
 }

@@ -77,9 +77,10 @@ func SetTOMLTable(raw []byte, header, body string) ([]byte, error) {
 	lines := strings.Split(string(raw), "\n")
 	headerTrim := strings.TrimSpace(header)
 
+	want := parseTOMLHeader(headerTrim)
 	idx := -1
 	for i, ln := range lines {
-		if trimEq(ln) == headerTrim {
+		if headerMatches(trimEq(ln), headerTrim, want) {
 			idx = i
 			break
 		}
@@ -132,15 +133,141 @@ func trimEq(s string) string {
 	return strings.TrimSpace(strings.TrimSuffix(s, "\r"))
 }
 
-// isHeaderLine reports whether a trimmed line is a TOML table header, i.e. a
-// line that begins and ends with brackets (both "a" = [a] and "b" = [[b]]).
+// isHeaderLine reports whether a trimmed line is a TOML table header — either a
+// standard table ("[a.b]") or an array-of-tables ("[[a]]"). It parses the key
+// rather than pattern-matching brackets, so a multi-line array continuation
+// such as "[1, 2]" is not mistaken for a table boundary.
 func isHeaderLine(ts string) bool {
-	if !strings.HasPrefix(ts, "[") || !strings.HasSuffix(ts, "]") {
+	if strings.HasPrefix(ts, "[[") && strings.HasSuffix(ts, "]]") {
+		return parseTOMLHeader("["+strings.TrimSuffix(strings.TrimPrefix(ts, "[["), "]]")+"]") != nil
+	}
+	return parseTOMLHeader(ts) != nil
+}
+
+// headerMatches reports whether a document line declares the table we are
+// editing. Comparison is on parsed key segments so that a hand-written
+// [mcp_servers."my.server"] is recognized as the same table equipr would write
+// as [mcp_servers.'"my.server"'] — matching on raw text instead would miss it
+// and append a duplicate table, which is invalid TOML.
+func headerMatches(line, headerTrim string, want []string) bool {
+	if line == headerTrim {
+		return true
+	}
+	if want == nil {
 		return false
 	}
-	// A value line never starts a line with "[", so any such line is a header
-	// boundary for our purposes.
+	got := parseTOMLHeader(line)
+	if len(got) != len(want) {
+		return false
+	}
+	for i := range got {
+		if got[i] != want[i] {
+			return false
+		}
+	}
 	return true
+}
+
+// parseTOMLHeader splits a standard table header ("[a.b.\"c.d\"]") into its
+// unquoted key segments. It returns nil when ts is not a well-formed header, so
+// a multi-line array continuation such as "[1, 2]" is never mistaken for one.
+func parseTOMLHeader(ts string) []string {
+	if !strings.HasPrefix(ts, "[") || !strings.HasSuffix(ts, "]") || strings.HasPrefix(ts, "[[") {
+		return nil
+	}
+	inner := ts[1 : len(ts)-1]
+	var segs []string
+	i := 0
+	for {
+		i = skipSpace(inner, i)
+		if i >= len(inner) {
+			return nil // empty or trailing-dot key
+		}
+		var seg string
+		if c := inner[i]; c == '"' || c == '\'' {
+			var ok bool
+			if seg, i, ok = readQuotedKey(inner, i); !ok {
+				return nil
+			}
+		} else {
+			start := i
+			for i < len(inner) && isBareKeyByte(inner[i]) {
+				i++
+			}
+			if i == start {
+				return nil
+			}
+			seg = inner[start:i]
+		}
+		segs = append(segs, seg)
+		i = skipSpace(inner, i)
+		if i >= len(inner) {
+			return segs
+		}
+		if inner[i] != '.' {
+			return nil // stray character: not a table header
+		}
+		i++
+	}
+}
+
+// readQuotedKey reads a quoted key segment starting at s[i], returning the
+// unquoted value and the index just past the closing quote.
+func readQuotedKey(s string, i int) (string, int, bool) {
+	quote := s[i]
+	i++
+	var b strings.Builder
+	for i < len(s) {
+		c := s[i]
+		if quote == '"' && c == '\\' && i+1 < len(s) {
+			switch s[i+1] {
+			case 'n':
+				b.WriteByte('\n')
+			case 'r':
+				b.WriteByte('\r')
+			case 't':
+				b.WriteByte('\t')
+			default:
+				b.WriteByte(s[i+1])
+			}
+			i += 2
+			continue
+		}
+		if c == quote {
+			return b.String(), i + 1, true
+		}
+		b.WriteByte(c)
+		i++
+	}
+	return "", i, false // unterminated
+}
+
+func skipSpace(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+// isBareKeyByte reports whether c may appear in a TOML bare key.
+func isBareKeyByte(c byte) bool {
+	return c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '_' || c == '-'
+}
+
+// TomlKey renders one dotted-key segment for a table header, quoting it when it
+// is not a legal TOML bare key. Without this, an MCP server named with dots
+// (the reverse-DNS convention the MCP registry uses) would be written as
+// [mcp_servers.io.github.acme] and read back as nested tables, not one server.
+func TomlKey(name string) string {
+	if name == "" {
+		return `""`
+	}
+	for i := 0; i < len(name); i++ {
+		if !isBareKeyByte(name[i]) {
+			return TomlQuote(name)
+		}
+	}
+	return name
 }
 
 func nonBlank(lines []string) bool {
@@ -162,9 +289,10 @@ func DeleteTOMLTable(raw []byte, header string) ([]byte, error) {
 	lines := strings.Split(doc, "\n")
 	headerTrim := strings.TrimSpace(header)
 
+	want := parseTOMLHeader(headerTrim)
 	idx := -1
 	for i, ln := range lines {
-		if trimEq(ln) == headerTrim {
+		if headerMatches(trimEq(ln), headerTrim, want) {
 			idx = i
 			break
 		}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -35,6 +36,15 @@ func writeJSON(cmd *cobra.Command, v any) error {
 	enc := json.NewEncoder(cmd.OutOrStdout())
 	enc.SetIndent("", "  ")
 	return enc.Encode(v)
+}
+
+// outf writes normal command output to stdout.
+//
+// cobra's cmd.Print/Printf/Println family writes to *stderr* by design (it is
+// meant for usage and error text), so using it for results made `equipr list >
+// file` produce an empty file. Progress and diagnostics still use PrintErrf.
+func outf(cmd *cobra.Command, format string, args ...any) {
+	fmt.Fprintf(cmd.OutOrStdout(), format, args...)
 }
 
 // jsonFlag reports whether the command's --json flag is set.

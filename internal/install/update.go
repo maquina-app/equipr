@@ -352,10 +352,7 @@ func refetchSource(src *model.Source) (string, error) {
 		}
 		return "", nil
 	case model.OriginArchive:
-		if err := fetchr.ArchiveDownload(src.Origin, src.LocalDir); err != nil {
-			return "", err
-		}
-		return "", nil
+		return fetchr.ArchiveDownload(src.Origin, src.LocalDir)
 	default: // git-backed sources (marketplace or AP repo/dir)
 		switch src.Type {
 		case model.SourceTypeMarketplace:
@@ -398,7 +395,7 @@ func localModified(rec *state.InstallRecord) bool {
 	if rec.Mechanism == string(agent.MechanismSymlink) {
 		return !isSymlink(rec.Target)
 	}
-	return hashOf(rec.Target) != rec.Hash
+	return !hashMatches(rec.Hash, rec.Target)
 }
 
 func isSymlink(path string) bool {
@@ -430,6 +427,11 @@ func mcpServerExists(p *model.Plugin, name string) bool {
 
 // refreshedSourcesChanged reports whether any fetched source differs from the
 // current registry (so we only write sources.json when something changed).
+//
+// The content digest is part of "differs". Upstream content very often changes
+// without a version bump — an edited SKILL.md is the normal case — and if the
+// refreshed digest is not persisted alongside it, `doctor` compares the new
+// cache against a stale baseline and reports modified-cache forever.
 func refreshedSourcesChanged(cur []*model.Source, fresh map[string]*model.Source) bool {
 	byID := map[string]*model.Source{}
 	for _, s := range cur {
@@ -438,6 +440,9 @@ func refreshedSourcesChanged(cur []*model.Source, fresh map[string]*model.Source
 	for id, f := range fresh {
 		old, ok := byID[id]
 		if !ok {
+			return true
+		}
+		if old.Digest != f.Digest {
 			return true
 		}
 		if len(old.Plugins) != len(f.Plugins) {

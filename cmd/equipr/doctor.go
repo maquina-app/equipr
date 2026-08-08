@@ -38,11 +38,11 @@ func runDoctor(cmd *cobra.Command) error {
 			return err
 		}
 	} else if len(issues) == 0 {
-		cmd.Println("No issues found.")
+		outf(cmd, "No issues found.\n")
 	} else {
-		cmd.Printf("%d issue(s) found:\n", len(issues))
+		outf(cmd, "%d issue(s) found:\n", len(issues))
 		for _, is := range issues {
-			cmd.Printf("  [%s] %s\n", is.Kind, is.Detail)
+			outf(cmd, "  [%s] %s\n", is.Kind, is.Detail)
 		}
 	}
 	// §14: doctor exits non-zero when it found issues.

@@ -46,11 +46,11 @@ func runRemove(cmd *cobra.Command, sourceID string, opts *removeOptions) error {
 			"dropped_records": len(res.DroppedRecords),
 		})
 	}
-	cmd.Printf("Removed source %s (%s)\n", res.RemovedSource.ID, res.RemovedSource.Type)
+	outf(cmd, "Removed source %s (%s)\n", res.RemovedSource.ID, res.RemovedSource.Type)
 	if opts.purge {
-		cmd.Printf("  dropped %d install record(s)\n", len(res.DroppedRecords))
+		outf(cmd, "  dropped %d install record(s)\n", len(res.DroppedRecords))
 	} else {
-		cmd.Printf("  %d install record(s) for this source remain (orphaned); run `equipr doctor` to flag them\n",
+		outf(cmd, "  %d install record(s) for this source remain (orphaned); run `equipr doctor` to flag them\n",
 			len(res.DroppedRecords)+countForSource(a, sourceID))
 	}
 	return nil
