@@ -4,8 +4,62 @@ import (
 	"fmt"
 
 	"github.com/spf13/cobra"
+
 	"github.com/maquina-app/equipr/internal/model"
 )
+
+// sourceSummary and pluginSummary are the --json payloads for list/show.
+type sourceSummary struct {
+	ID          string          `json:"id"`
+	Type        model.SourceType `json:"type"`
+	Origin      string          `json:"origin,omitempty"`
+	Version     string          `json:"version,omitempty"`
+	PluginCount int             `json:"plugin_count"`
+	Plugins     []pluginSummary `json:"plugins"`
+}
+
+type pluginSummary struct {
+	Name        string   `json:"name"`
+	Version     string   `json:"version,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Author      string   `json:"author,omitempty"`
+	Skills      []string `json:"skills,omitempty"`
+	Commands    []string `json:"commands,omitempty"`
+	MCPServers  []string `json:"mcp_servers,omitempty"`
+}
+
+func summarizeSource(s *model.Source) sourceSummary {
+	out := sourceSummary{
+		ID:          s.ID,
+		Type:        s.Type,
+		Origin:      s.Origin,
+		Version:     s.Version,
+		PluginCount: len(s.Plugins),
+	}
+	for _, p := range s.Plugins {
+		out.Plugins = append(out.Plugins, summarizePlugin(p))
+	}
+	return out
+}
+
+func summarizePlugin(p *model.Plugin) pluginSummary {
+	out := pluginSummary{
+		Name:        p.Name,
+		Version:     p.Version,
+		Description: p.Description,
+		Author:      p.Author,
+	}
+	for _, c := range p.Skills {
+		out.Skills = append(out.Skills, c.Name)
+	}
+	for _, c := range p.Commands {
+		out.Commands = append(out.Commands, c.Name)
+	}
+	for _, m := range p.MCPServers {
+		out.MCPServers = append(out.MCPServers, m.Name)
+	}
+	return out
+}
 
 func newShowCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -21,6 +75,7 @@ func newShowCmd() *cobra.Command {
 			return runShow(cmd, sources, args[0])
 		},
 	}
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
@@ -28,19 +83,22 @@ func runShow(cmd *cobra.Command, sources []*model.Source, target string) error {
 	sid, pid := splitTarget(target)
 	s, err := findSource(sources, sid)
 	if err != nil {
-		return err
+		return errNotFound("%v", err)
 	}
 	if pid == "" {
 		return showSource(cmd, s)
 	}
 	p, err := findPlugin(s, pid)
 	if err != nil {
-		return err
+		return errNotFound("%v", err)
 	}
 	return showPlugin(cmd, p)
 }
 
 func showSource(cmd *cobra.Command, s *model.Source) error {
+	if jsonFlag(cmd) {
+		return writeJSON(cmd, map[string]any{"source": summarizeSource(s)})
+	}
 	cmd.Printf("Source: %s\n", s.ID)
 	cmd.Printf("  Type:    %s\n", s.Type)
 	cmd.Printf("  Origin:  %s\n", s.Origin)
@@ -52,6 +110,9 @@ func showSource(cmd *cobra.Command, s *model.Source) error {
 }
 
 func showPlugin(cmd *cobra.Command, p *model.Plugin) error {
+	if jsonFlag(cmd) {
+		return writeJSON(cmd, map[string]any{"plugin": summarizePlugin(p)})
+	}
 	cmd.Printf("Plugin: %s\n", p.Name)
 	cmd.Printf("  Version:    %s\n", p.Version)
 	if p.Description != "" {

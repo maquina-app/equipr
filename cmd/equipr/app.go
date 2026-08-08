@@ -1,8 +1,11 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+
+	"github.com/spf13/cobra"
 
 	"github.com/maquina-app/equipr/internal/config"
 	"github.com/maquina-app/equipr/internal/model"
@@ -24,6 +27,26 @@ func newApp() *app {
 		sources:  config.NewSourcesStore(p.SourcesPath()),
 		installs: state.NewStore(p.LockPath(), filepath.Join(p.StateDir, "installs.json")),
 	}
+}
+
+// writeJSON pretty-prints v as JSON to the command's stdout. Used by the
+// --json flag on list/show/status/doctor for scripting.
+func writeJSON(cmd *cobra.Command, v any) error {
+	enc := json.NewEncoder(cmd.OutOrStdout())
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// jsonFlag reports whether the command's --json flag is set.
+func jsonFlag(cmd *cobra.Command) bool {
+	b, _ := cmd.Flags().GetBool("json")
+	return b
+}
+
+// yesFlag reports whether the global --yes flag is set.
+func yesFlag(cmd *cobra.Command) bool {
+	b, _ := cmd.Flags().GetBool("yes")
+	return b
 }
 
 // allSources loads the source registry.

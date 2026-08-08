@@ -39,6 +39,10 @@ func runUpdate(cmd *cobra.Command, opts *updateOptions) error {
 	}
 
 	policy := install.ConflictPolicy(opts.onConflict)
+	if yesFlag(cmd) && !cmd.Flags().Changed("on-conflict") {
+		// --yes assumes yes for the conflict prompt (overwrite local changes).
+		policy = install.ConflictOverwrite
+	}
 	if err := validatePolicy(policy); err != nil {
 		return err
 	}

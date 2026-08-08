@@ -14,6 +14,7 @@ func newStatusCmd() *cobra.Command {
 			return runStatus(cmd)
 		},
 	}
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
@@ -22,6 +23,12 @@ func runStatus(cmd *cobra.Command) error {
 	entries, err := install.Status(a.installs, a.sources)
 	if err != nil {
 		return err
+	}
+	if jsonFlag(cmd) {
+		if entries == nil {
+			entries = []install.StatusEntry{}
+		}
+		return writeJSON(cmd, map[string]any{"entries": entries})
 	}
 	if len(entries) == 0 {
 		cmd.Println("No installs recorded. Run `equipr install <source>/<plugin>` first.")

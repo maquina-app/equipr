@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/maquina-app/equipr/internal/agent"
+	"github.com/maquina-app/equipr/internal/errcode"
 	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/state"
 )
@@ -104,7 +105,7 @@ func Run(p Params) (*Result, error) {
 			case model.ComponentMCP:
 				entry, ok := mcpByName(p.Plugin.MCPServers, c.Name)
 				if !ok {
-					return nil, fmt.Errorf("MCP server %q not found in plugin %q", c.Name, p.Plugin.Name)
+					return nil, fmt.Errorf("%w: MCP server %q in plugin %q", errcode.ErrNotFound, c.Name, p.Plugin.Name)
 				}
 				placement, err = a.InstallMCP(p.Home, entry)
 			default:
@@ -172,7 +173,7 @@ func resolvePolicy(policy ConflictPolicy, confirm func() (bool, error), label st
 	case ConflictSkip:
 		return false, nil
 	case ConflictFail:
-		return false, fmt.Errorf("conflict on %s (use --on-conflict=overwrite|skip)", label)
+		return false, fmt.Errorf("%w: %s (use --on-conflict=overwrite|skip)", errcode.ErrConflict, label)
 	case ConflictPrompt, "":
 		if confirm == nil {
 			return false, nil

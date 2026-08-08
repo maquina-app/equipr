@@ -68,7 +68,7 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 	// Resolve target agents.
 	detected := agent.Detect(home)
 	if len(detected) == 0 {
-		return fmt.Errorf("no agents detected under %s (create one of %s)", home, strings.Join(agentIDs(agent.All()), ", "))
+		return errEnv("no agents detected under %s (create one of %s)", home, strings.Join(agentIDs(agent.All()), ", "))
 	}
 	var targets []*agent.Agent
 	if len(opts.agents) > 0 {
@@ -77,8 +77,11 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 			return err
 		}
 		if len(targets) == 0 {
-			return fmt.Errorf("none of the requested agents are detected under %s", home)
+			return errEnv("none of the requested agents are detected under %s", home)
 		}
+	} else if yesFlag(cmd) {
+		// --yes: install into every detected agent without prompting.
+		targets = detected
 	} else {
 		targets, err = ui.SelectAgents(detected)
 		if err != nil {
@@ -101,12 +104,27 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 	}
 
 	// Resolve components to install.
-	components, err := resolveComponents(cmd, plugin, compName)
-	if err != nil {
-		return err
+	var components []model.Component
+	if compName == "" && yesFlag(cmd) {
+		components = allComponents(plugin)
+	} else {
+		components, err = resolveComponents(cmd, plugin, compName)
+		if err != nil {
+			return err
+		}
 	}
 	if len(components) == 0 {
 		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
+	}
+
+	// --yes assumes yes for the conflict prompt: an explicit --on-conflict
+	// still wins, otherwise prompt conflicts auto-resolve as overwrite.
+	policy := install.ConflictPolicy(opts.onConflict)
+	if yesFlag(cmd) && !cmd.Flags().Changed("on-conflict") {
+		policy = install.ConflictOverwrite
+	}
+	if err := validatePolicy(policy); err != nil {
+		return err
 	}
 
 	res, err := install.Run(install.Params{
@@ -117,7 +135,7 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		SourceID:        src.ID,
 		Plugin:          plugin,
 		SourceDir:       srcDir,
-		Policy:          install.ConflictPolicy(opts.onConflict),
+		Policy:          policy,
 		ConfirmConflict: installConfirm(),
 	})
 	if err != nil {
@@ -196,6 +214,18 @@ func toAgentIDs(in []string) []agent.ID {
 	out := make([]agent.ID, 0, len(in))
 	for _, s := range in {
 		out = append(out, agent.ID(s))
+	}
+	return out
+}
+
+// allComponents returns every installable component of a plugin, in a stable
+// order (skills, commands, then MCP servers). Used by --yes to install all.
+func allComponents(plugin *model.Plugin) []model.Component {
+	var out []model.Component
+	out = append(out, plugin.Skills...)
+	out = append(out, plugin.Commands...)
+	for _, m := range plugin.MCPServers {
+		out = append(out, model.Component{Type: model.ComponentMCP, Name: m.Name})
 	}
 	return out
 }

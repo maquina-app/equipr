@@ -139,6 +139,49 @@ internal/ui         # huh-based prompts
   ConfigDir is gone), broken-symlink (a recorded symlink's Readlink destination
   no longer exists). CLI prints issues but exits 0 (exit codes are Phase 6).
 
+## Phase 6 decisions (flagged — see HANDOFF.md for detail)
+
+- `[RESOLVED Phase 6]` **Exit codes (§14)** — the brief gives no exact numbers, so
+  these are equipr's documented choice (also in README + `equipr --help`):
+  `0` ok · `1` generic/usage · `2` not found · `3` conflict · `4` environment
+  (HOME unset / no agents) · `5` doctor found issues. Mapping lives in
+  `cmd/equipr/exitcode.go` + `internal/errcode` sentinels (`ErrNotFound`,
+  `ErrConflict`), wrapped at the point of error in the `install` package. This
+  resolves the Phase 5 note that doctor still exited 0: **`doctor` now exits 5**
+  when it finds issues (still prints issues, still read-only).
+- `[RESOLVED Phase 6]` **`--json` output** on `list`, `show`, `status`, and
+  `doctor` (doctor is a bonus beyond the stated list/show/status). `StatusEntry`
+  and `DoctorIssue` gained json tags; `sourceSummary`/`pluginSummary` are the
+  list/show payloads. `list`/`show` not-found errors map to exit 2 via
+  `errNotFound`.
+- `[RESOLVED Phase 6]` **`--yes` / `-y`** is a global persistent flag. On install
+  it installs into all detected agents (no multi-select) and all components
+  (no prompt); on install+update it auto-resolves conflict prompts as
+  **overwrite** — but only when `--on-conflict` was NOT explicitly set
+  (`cmd.Flags().Changed`). An explicit `--on-conflict=fail`/`skip` still wins.
+- `[RESOLVED Phase 6]` **Testing the CLI**: cmd tests drive the real cobra root
+  (`newRootCmd().Execute()`) with a fake $HOME and overridden XDG vars. Because
+  adrg/xdg caches base dirs at init, cmd tests override the exported
+  `xdg.ConfigHome`/`StateHome`/`CacheHome` vars directly (see gotcha above), and
+  use `t.Setenv("HOME", ...)` (read dynamically). Every one of the 9 commands
+  now has at least one test.
+- `[RESOLVED Phase 6]` Removed the unused `stubbed()` helper from `main.go`;
+  root sets `SilenceErrors`/`SilenceUsage` so `main` prints once and can exit
+  with the mapped code.
+
+- `[RESOLVED Phase 6]` **Never `find /` or grep the whole disk** to locate module
+  sources or anything else. Resolve the module cache once with `go env GOMODCACHE`
+  and read under that path only (e.g. `$GOMODCACHE/github.com/adrg/xdg@v0.5.3/`).
+  `find /` / `grep -r /` scan the entire filesystem (minutes of I/O, huge output,
+  permission errors) and are unacceptable. Same rule for locating adrg/xdg's
+  behavior when planning tests: read the specific file under `$GOMODCACHE`.
+- `[RESOLVED Phase 6]` **adrg/xdg caches the base dirs at package `init()`**: its
+  exported `ConfigHome`/`StateHome`/`CacheHome` are package-level vars populated
+  from env at startup, so `t.Setenv`/`os.Setenv` in a test body does NOT move
+  them. To redirect paths in `cmd` tests, override the exported vars directly
+  (save old value, set to a temp dir, restore with `defer`). `$HOME` is read
+  dynamically (`os.Getenv`) and is fine to set via `t.Setenv`.
+
 ## Spec detail recovered from the build brief (source of truth)
 
 - **Commands:** add, list, list <source-id>, show, install
@@ -187,13 +230,16 @@ tree clean between phases.
 
 ---
 
-## HANDOFF — continue from Phase 6 (scripting/polish)
+## HANDOFF — Phase 6 complete (project feature-complete)
 
-**Where we are (all committed, `go vet`/`go test -race` green):** Phases 0–5
-are DONE. Phase 5 added `remove`/`uninstall`/`doctor` (with `--purge`),
-`agent.RemoveMCP` + `mcpmerge.DeleteJSON`/`DeleteTOMLTable`, and threaded
-`--on-conflict` through `install.Run` (shared `resolvePolicy`). See PLAN.md
-session log + AGENTS.md Phase 5 decisions for detail.
+**Where we are (all committed, `go vet`/`go test -race` green):** Phases 0–6 are
+DONE. Phase 6 (scripting/polish) added `--json` on list/show/status/doctor,
+documented exit codes (§14) via `internal/errcode` sentinels + `cmd/equipr/exitcode.go`
+(`doctor` now exits 5 on issues), a global `--yes`/`-y`, a real README, `--help`
+reconciliation, and the first `cmd/equipr` tests covering every one of the 9
+commands (plus a DoD check that all 9 commands exist with help text). The
+unused `stubbed()` helper was removed. See PLAN.md session log + AGENTS.md Phase 6
+decisions for detail.
 
 **How to verify current state:**
 ```

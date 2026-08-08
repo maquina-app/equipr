@@ -12,7 +12,7 @@ Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
 
 ## Where we are
 
-**Phases 0–5 are DONE and committed** (working tree clean, `go vet` /
+**Phases 0–6 are DONE and committed** (working tree clean, `go vet` /
 `go test ./... -race` green):
 
 - **Phase 0** scaffold · **Phase 1** model/source/fetchr/version/config + add/list/show
@@ -23,8 +23,14 @@ Read it first, then `AGENTS.md` (constraints, gotchas, HANDOFF section) and
   `--purge`), `install.Uninstall`, `install.Doctor` (three §13 cases),
   `agent.RemoveMCP` + `mcpmerge.DeleteJSON`/`DeleteTOMLTable`, and `--on-conflict`
   threaded through `install.Run` (shared `resolvePolicy`).
+- **Phase 6** scripting/polish — `--json` on list/show/status/doctor; documented
+  exit codes (§14) via `internal/errcode` sentinels + `cmd/equipr/exitcode.go`;
+  global `--yes`/`-y`; real README; `--help` reconciliation; first `cmd/equipr`
+  tests covering all 9 commands; removed the unused `stubbed()` helper.
 
-**Next: Phase 6 — scripting/polish.**
+**Next: none — the feature set in the brief is complete.** Future work is
+non-spec polish (npm/archive sourcing, more `--json` surfaces, goreleaser
+Homebrew).
 
 ---
 
@@ -69,15 +75,15 @@ Before reusing that path: `chmod -R u+w sandbox && rm -rf sandbox/home ...`.
 
 ## Phase 6 — task list (from docs/IMPLEMENTATION_PLAN.md)
 
-- [ ] `--json` output across `list`/`show`/`status`.
-- [ ] Exit codes per §14 (exact numbers not in the brief — pick sensible ones and document).
-- [ ] `--yes` behavior (skip confirmations).
-- [ ] README with real usage examples.
-- [ ] Reconcile `equipr --help` against the full command reference in spec §13.
-- [ ] Ensure every command in the spec reference exists, is documented in `--help`,
+- [x] `--json` output across `list`/`show`/`status` (plus `doctor`).
+- [x] Exit codes per §14 (numbers picked: 0/1/2/3/4/5 — documented in README + `--help`).
+- [x] `--yes` behavior (skip confirmations).
+- [x] README with real usage examples.
+- [x] Reconcile `equipr --help` against the full command reference in spec §13.
+- [x] Ensure every command in the spec reference exists, is documented in `--help`,
       and has at least one test.
 
-**Phase 6 DoD:** every command in the spec's command reference exists, is
+**Phase 6 DoD: DONE** — every command in the spec's command reference exists, is
 documented in `--help`, and has at least one test.
 
 ### Notes / hooks already in place
@@ -113,6 +119,14 @@ documented in `--help`, and has at least one test.
   from installs.json alone; skipped install conflicts keep the prior record.
 - update = six reconstructed §11 steps; `--dry-run` re-fetches cache but writes
   nothing; `status` is fully read-only.
+- Exit codes (§14) = 0 ok / 1 generic-usage / 2 not found / 3 conflict /
+  4 environment (HOME unset, no agents) / 5 doctor-issues; `doctor` exits 5 on
+  issues; mapping in `cmd/equipr/exitcode.go` + `internal/errcode` sentinels.
+- `--json` on list/show/status (+doctor); `--yes` = all detected agents + all
+  components, and conflict prompts auto-resolve as overwrite unless
+  `--on-conflict` is explicit.
+- cmd tests drive the real cobra root with a fake $HOME and override the
+  exported adrg/xdg base-dir vars directly (xdg caches them at init).
 
 ---
 

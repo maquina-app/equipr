@@ -12,11 +12,11 @@ import (
 // DoctorIssue describes one health problem found by `equipr doctor` (spec §13).
 type DoctorIssue struct {
 	// Kind is one of "orphaned-record", "vanished-config-dir", "broken-symlink".
-	Kind string
+	Kind string `json:"kind"`
 	// Record is the install record the issue concerns (nil for none).
-	Record *state.InstallRecord
+	Record *state.InstallRecord `json:"record,omitempty"`
 	// Detail is a human-readable explanation.
-	Detail string
+	Detail string `json:"detail"`
 }
 
 // DoctorParams configures `equipr doctor`.

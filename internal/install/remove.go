@@ -6,6 +6,7 @@ import (
 
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
+	"github.com/maquina-app/equipr/internal/errcode"
 	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/state"
 )
@@ -54,7 +55,7 @@ func RemoveSource(p RemoveParams) (*RemoveResult, error) {
 		}
 	}
 	if removed == nil {
-		return nil, fmt.Errorf("source %q not found", p.SourceID)
+		return nil, fmt.Errorf("%w: source %q", errcode.ErrNotFound, p.SourceID)
 	}
 
 	res := &RemoveResult{RemovedSource: removed}
@@ -137,7 +138,7 @@ func Uninstall(p UninstallParams) (*UninstallResult, error) {
 		kept = append(kept, r)
 	}
 	if len(removed) == 0 {
-		return nil, fmt.Errorf("%s/%s is not installed", p.SourceID, p.Plugin)
+		return nil, fmt.Errorf("%w: %s/%s is not installed", errcode.ErrNotFound, p.SourceID, p.Plugin)
 	}
 	if err := p.State.Save(kept); err != nil {
 		return nil, err

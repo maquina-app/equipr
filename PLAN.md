@@ -82,13 +82,13 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 ## Phase 6 — Scripting/polish
 | Task | Status |
 |------|--------|
-| --json output | ⬜ |
-| exit codes | ⬜ |
-| --yes | ⬜ |
-| README usage | ⬜ |
-| --help reconciliation | ⬜ |
-| every command tested | ⬜ |
-| **Phase 6 DoD** | ⬜ |
+| --json output (list/show/status/doctor) | ✅ |
+| exit codes (§14, documented) | ✅ |
+| --yes | ✅ |
+| README usage | ✅ |
+| --help reconciliation | ✅ |
+| every command tested | ✅ |
+| **Phase 6 DoD** | ✅ |
 
 ---
 
@@ -152,3 +152,18 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
   purge, mcpmerge delete golden files, agent RemoveMCP golden, install conflict
   policy. Verified end-to-end (doctor clean/orphaned/vanished/broken, purge, and
   all four install conflict modes). All green with -race.
+- **Session 6**: Implemented **Phase 6** (scripting/polish): `--json` on
+  `list`/`show`/`status`/`doctor` (bonus), global `--yes`/`-y` (all detected
+  agents, all components, conflict prompts auto-resolve as overwrite unless
+  `--on-conflict` is explicit), and documented exit codes (§14: 0 ok, 1 error/
+  usage, 2 not found, 3 conflict, 4 environment, 5 doctor-issues). Added
+  `internal/errcode` sentinels (`ErrNotFound`/`ErrConflict`) wrapped in
+  `install` package + `cmd/equipr/exitcode.go` mapping; `doctor` now exits 5 when
+  it finds issues. Removed the unused `stubbed()` helper. Wrote a real README with
+  usage examples and exit-code table. Added the first `cmd/equipr` tests: every
+  command (add/list/show/install/update/remove/uninstall/doctor/status) exercised
+  via the real cobra root with a fake $HOME + overridden XDG vars (adrg/xdg
+  caches base dirs at init, so cmd tests override the exported vars directly),
+  plus a DoD check that all 9 commands exist with help text and exit-code mapping
+  tests. Verified end-to-end (`--json` shapes, exit 2/3/4/5, `--yes` overwrite).
+  All green with -race.

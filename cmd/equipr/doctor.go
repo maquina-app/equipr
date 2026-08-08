@@ -15,6 +15,7 @@ func newDoctorCmd() *cobra.Command {
 			return runDoctor(cmd)
 		},
 	}
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
@@ -29,13 +30,24 @@ func runDoctor(cmd *cobra.Command) error {
 	if err != nil {
 		return err
 	}
-	if len(issues) == 0 {
+	if jsonFlag(cmd) {
+		if issues == nil {
+			issues = []install.DoctorIssue{}
+		}
+		if err := writeJSON(cmd, map[string]any{"issues": issues}); err != nil {
+			return err
+		}
+	} else if len(issues) == 0 {
 		cmd.Println("No issues found.")
-		return nil
+	} else {
+		cmd.Printf("%d issue(s) found:\n", len(issues))
+		for _, is := range issues {
+			cmd.Printf("  [%s] %s\n", is.Kind, is.Detail)
+		}
 	}
-	cmd.Printf("%d issue(s) found:\n", len(issues))
-	for _, is := range issues {
-		cmd.Printf("  [%s] %s\n", is.Kind, is.Detail)
+	// §14: doctor exits non-zero when it found issues.
+	if len(issues) > 0 {
+		return exitErr(ExitDoctor, nil)
 	}
 	return nil
 }

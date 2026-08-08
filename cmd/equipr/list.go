@@ -24,10 +24,18 @@ func newListCmd() *cobra.Command {
 			return runListAll(cmd, sources)
 		},
 	}
+	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
 func runListAll(cmd *cobra.Command, sources []*model.Source) error {
+	if jsonFlag(cmd) {
+		out := make([]sourceSummary, 0, len(sources))
+		for _, s := range sources {
+			out = append(out, summarizeSource(s))
+		}
+		return writeJSON(cmd, map[string]any{"sources": out})
+	}
 	if len(sources) == 0 {
 		cmd.Println("No sources added. Run `equipr add <origin>` first.")
 		return nil
@@ -41,7 +49,10 @@ func runListAll(cmd *cobra.Command, sources []*model.Source) error {
 func runListSource(cmd *cobra.Command, sources []*model.Source, id string) error {
 	s, err := findSource(sources, id)
 	if err != nil {
-		return err
+		return errNotFound("%v", err)
+	}
+	if jsonFlag(cmd) {
+		return writeJSON(cmd, map[string]any{"source": summarizeSource(s)})
 	}
 	cmd.Printf("%s (%s)\n", s.ID, s.Type)
 	for _, p := range s.Plugins {
