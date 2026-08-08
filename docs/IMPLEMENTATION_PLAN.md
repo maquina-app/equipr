@@ -5,12 +5,11 @@ Full per-phase task breakdown, derived from the "Implementation phases" section 
 Done. Progress is tracked in `PLAN.md` (the plan manager). Read `AGENTS.md` for
 constraints and gotchas before each phase.
 
-> ⚠️ **BLOCKER**: `docs/equipr-spec.md` is missing. The brief's DoD and the
-> detailed mechanics reference specific spec sections (§4 XDG layout, §5 data
-> model, §6 source, §7 version, §8 fetchr, §9 commands, §10 install, §11 update,
-> §13 command reference, §14 exit codes). Where a task below depends on spec
-> detail not visible in the brief, the task is marked **[needs spec]** and must
-> not be considered complete until `equipr-spec.md` is provided and reviewed.
+> ⚠️ **Spec source:** There is no separate `equipr-spec.md`. The user confirmed
+> `docs/equipr-build-brief.md` is the authoritative functional spec. Spec detail
+> recovered from the brief and the two docs is summarized in `AGENTS.md` (see
+> "Spec detail recovered"). Where a task below depended on a spec section not
+> visible in the brief, the decision made is recorded in AGENTS.md and the commit.
 
 ---
 

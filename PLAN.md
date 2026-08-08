@@ -12,8 +12,8 @@ Legend: ⬜ not started · 🟡 in progress · ✅ done
 
 | # | Status | Issue |
 |---|--------|-------|
-| B1 | 🟡 | `docs/equipr-spec.md` is **missing**. All phase detail that references spec sections (§4,§5,§6,§7,§9,§10,§11,§13,§14) is on hold pending this doc. |
-| B2 | ⬜ | Confirm full command list + flags for the Phase 0 stub from spec §13. |
+| B1 | ✅ | `equipr-spec.md` does not exist — user confirmed the **build brief is the spec**. Proceeding from `docs/equipr-build-brief.md`. |
+| B2 | ✅ | Command list for Phase 0 stub settled (see AGENTS.md "Spec detail recovered"). |
 
 ---
 

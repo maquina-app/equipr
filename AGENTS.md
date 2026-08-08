@@ -70,13 +70,40 @@ internal/ui         # huh-based prompts
 
 ## Gotchas / traps log
 
-- `[OPEN]` **`docs/equipr-spec.md` is MISSING.** The build brief's whole prompt
-  depends on it ("the equipr spec itself": data model, commands, XDG layout,
-  install/update/conflict mechanics, §6–§14). Everything below is a placeholder
-  until it's provided. **Blocker — ask user.**
-- `[OPEN]` The two other docs were renamed to match the brief's expected
-  filenames (`agent-locations.md`, `ap-vs-marketplace.md`). `equipr-spec.md`
-  still needs creating/providing.
+- `[RESOLVED 2026-08]` **`docs/equipr-spec.md` does not exist and will not be
+  provided.** The build brief (`docs/equipr-build-brief.md`) IS the authoritative
+  functional spec. Extract all spec detail from it; where it's thin, make
+  reasonable choices, implement them, and flag the decision in AGENTS.md + the
+  commit. The two other docs were renamed to the brief's filenames
+  (`agent-locations.md`, `ap-vs-marketplace.md`).
+
+## Spec detail recovered from the build brief (source of truth)
+
+- **Commands:** add, list, list <source-id>, show, install
+  <source>/<plugin>[:<component>], update, remove, uninstall, doctor, status.
+  Flags seen in brief: `--mechanism`, `--on-conflict`, `--dry-run`, `--purge`,
+  `--json`, `--yes`, `--scope` (implied by docs' install scopes).
+- **XDG layout (§4):** `$XDG_STATE_HOME/equipr/equipr.lock`;
+  `installs.json` + `sources.json` live under the equipr state dir; `config.toml`
+  under the config dir. Resolve via `adrg/xdg`.
+- **Data model (§5):** `Source`, `Plugin`, `Component`, `InstallRecord`.
+- **Source types (§6):** marketplace vs Agent-Plugins (AP); two origin forms
+  (§6.2). Detection per §6.1.
+- **Version cascade (§7):** plugin.json → marketplace entry → git SHA → archive
+  digest → `unknown`. Comparison failures on non-semver = "differ, can't rank",
+  not an error.
+- **Fetch (§8):** git clone/pull, npm pack, archive download.
+- **§9.4:** commands normalize to `<name>/SKILL.md` everywhere.
+- **§10.2:** COPY for claude-code/codex, SYMLINK for opencode/pi (individual-
+  component symlinks only, never whole-dir). `--mechanism` is an explicit override.
+- **§10.3:** local-modification conflict check via content hash comparison;
+  `--on-conflict` flag across install+update.
+- **§11:** update does 6 steps, auto re-applies to every recorded install
+  (no separate apply step); lazy re-fetch for marketplace sources.
+- **§13:** doctor flags broken symlink / vanished agent config dir / orphaned
+  install record (after remove without `--purge`).
+- **§14:** defined exit codes (exact numbers not given in brief — pick sensible
+  ones and document).
 - `[RESOLVED]` `docs/ci.yml`/`release.yml` moved to `.github/workflows/`.
 - Whole-directory symlinks are unreliable for Claude Code and Codex skills;
   individual per-skill symlinks work everywhere. OpenCode & Pi dereference at
