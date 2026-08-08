@@ -70,6 +70,10 @@ internal/ui         # huh-based prompts
 
 ## Gotchas / traps log
 
+- `[RESOLVED]` `sandbox/` must stay untracked — it contains cloned git repos and
+  the built binary. It's gitignored; never `git add -A` blindly without
+  confirming sandbox/ is ignored. Use `./sandbox/home`, `./sandbox/config`,
+  `./sandbox/state`, `./sandbox/cache` as the fake $HOME/XDG dirs.
 - `[RESOLVED 2026-08]` **`docs/equipr-spec.md` does not exist and will not be
   provided.** The build brief (`docs/equipr-build-brief.md`) IS the authoritative
   functional spec. Extract all spec detail from it; where it's thin, make
