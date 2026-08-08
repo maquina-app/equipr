@@ -21,7 +21,7 @@ byte is preserved.
 
 ## Install
 
-Build from source (Go 1.23+):
+Build from source (Go 1.24+, matching `go.mod`):
 
 ```sh
 go build -o equipr ./cmd/equipr
@@ -66,10 +66,29 @@ equipr list rails-claude-code   # plugins in a source
 equipr show rails-claude-code/my-plugin
 ```
 
-Origin detection (spec §6.2/§8): an explicit `npm:` prefix is npm; a URL ending
+Origin detection: an explicit `npm:` prefix is npm; a URL ending
 in `.zip`/`.tar.gz`/`.tgz` is an archive; a git URL / `git@` / `.git` / an
 existing git repo is git; an existing dir with `package.json` and no `.git` is an
 npm package; anything else is an npm package name.
+
+Archives are extracted with path containment enforced — an entry that would
+write outside the cache directory aborts the fetch — and are capped at 512 MiB.
+
+### What equipr reads from a source
+
+A source is either a **marketplace** (`.claude-plugin/marketplace.json` at the
+repo root, plugins in subdirectories) or a single **Agent Plugins** package
+(`plugin.json` at the root). Within each plugin, equipr discovers:
+
+| Component | Discovered at | Installed as |
+|---|---|---|
+| skills | `skills/<name>/SKILL.md` (immediate children only, no recursion) | `<agent skills dir>/<name>/` |
+| commands | `commands/<name>.md` | `<agent skills dir>/<name>/SKILL.md` |
+| MCP servers | `mcp.json` at the plugin root (`{"mcpServers": {...}}`) | a single key merged into the agent's own MCP config |
+
+Commands are normalized to `<name>/SKILL.md` for every agent, so a plugin's flat
+command files and its skills land in the same place and are discovered the same
+way.
 
 Install into all detected agents:
 
@@ -80,8 +99,12 @@ equipr install rails-claude-code/my-plugin
 # non-interactive: all detected agents, all components, auto-accept conflicts
 equipr install rails-claude-code/my-plugin --yes
 
-# a single component into one agent
+# a single component into one agent (":name" and "-c name" are equivalent)
 equipr install rails-claude-code/my-plugin:my-skill -a claude-code
+equipr install rails-claude-code/my-plugin -c my-skill -a claude-code
+
+# repeat -a to target several agents
+equipr install rails-claude-code/my-plugin -a claude-code -a pi
 
 # override the fixed per-agent mechanism (copy/symlink)
 equipr install rails-claude-code/my-plugin --mechanism symlink
@@ -112,6 +135,15 @@ equipr status                       # ok / modified / missing per record
 equipr doctor                       # No issues found (exit 0)
 ```
 
+`doctor` is read-only and reports four classes of problem:
+
+- `orphaned-record` — an install record whose source is no longer registered
+  (left behind by `equipr remove` without `--purge`)
+- `vanished-config-dir` — the target agent's config dir no longer exists
+- `broken-symlink` — a symlinked component points at a path that is gone
+- `modified-cache` — a source's cached tree no longer matches the digest
+  recorded when it was added
+
 ## Scripting: `--json`
 
 Every command accepts `--json` for machine-readable output — `list`, `show`,
@@ -133,8 +165,7 @@ agents, installs all components, and resolves conflict prompts as *overwrite*
 
 ## Exit codes
 
-§14 of the brief does not give exact numbers, so these are equipr's documented
-choice:
+These are equipr's documented, stable choices — safe to branch on in scripts:
 
 | Code | Meaning |
 |------|---------|
@@ -150,11 +181,14 @@ choice:
 State, config, and cache follow the XDG Base Directory layout:
 
 - `$XDG_STATE_HOME/equipr/` — `sources.json`, `installs.json`, `equipr.lock`
-- `$XDG_CONFIG_HOME/equipr/` — `config.toml`
+- `$XDG_CONFIG_HOME/equipr/` — reserved for `config.toml` (created, not yet used)
 - `$XDG_CACHE_HOME/equipr/` — fetched source clones
 
 `installs.json` records carry a content hash so `update` can detect local
-modifications (spec §10.3) before overwriting anything.
+modifications before overwriting anything. The check is mechanism-aware: for
+copied targets equipr compares content hashes, and for symlinked targets it
+treats "the user replaced the symlink with a real file or directory" as the
+local modification.
 
 ## Shell completions
 
@@ -171,6 +205,20 @@ equipr completion fish | source
 
 Persist it by appending the output to your shell's rc file, or install to the
 standard location (zsh): `equipr completion zsh > ${fpath[1]}/_equipr`.
+
+## Known limitations
+
+- **MCP manifests** are read from `mcp.json` only. A Claude Code plugin that
+  declares its servers in `.mcp.json` or inline in `plugin.json` will show no
+  MCP components.
+- **Marketplace plugin sources** are resolved only when they point inside the
+  fetched tree — a relative path (`"source": "./path"`) or a `git-subdir`-style
+  object carrying one. Entries pointing at a separate `github`/`npm`/`archive`
+  source are skipped and reported; the rest of the marketplace still installs.
+- **No ref pinning.** Git sources are shallow-cloned from the default branch;
+  there is no way to pin a tag, branch, or commit.
+- **Skills are installed globally only** (each agent's personal skills dir).
+  Project-scoped installs are not supported.
 
 ## Releases
 
