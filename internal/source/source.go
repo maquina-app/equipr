@@ -165,10 +165,17 @@ func hasPath(dir, sub string) bool {
 	return err == nil
 }
 
-// Load parses a local directory into a model.Source. id and origin are carried
-// through verbatim; gitSHA is used as a fallback version candidate.
-func Load(dir, id, origin, gitSHA string) (*model.Source, error) {
-	typ, err := Detect(dir)
+// Load parses a fetched source tree into a model.Source. dir is the root of the
+// fetched tree; o.Subpath, when set, names the directory inside it that actually
+// holds the plugin, so a repository of several independent Agent Plugins
+// packages can be added one package at a time. id is carried through verbatim
+// and gitSHA is a fallback version candidate.
+//
+// Kind is classified from o.Base, not o.Raw: a subpath must not change how the
+// origin is fetched (".../pkg.zip#sub" is still an archive).
+func Load(dir string, o Origin, id, gitSHA string) (*model.Source, error) {
+	root := EffectiveRoot(dir, o.Subpath)
+	typ, err := Detect(root)
 	if err != nil {
 		return nil, err
 	}
@@ -176,21 +183,22 @@ func Load(dir, id, origin, gitSHA string) (*model.Source, error) {
 	src := &model.Source{
 		ID:       id,
 		Type:     typ,
-		Origin:   origin,
-		Kind:     DetectOrigin(origin),
+		Origin:   o.Raw,
+		Kind:     DetectOrigin(o.Base),
 		LocalDir: dir,
+		Subpath:  o.Subpath,
 	}
 
 	switch typ {
 	case model.SourceTypeMarketplace:
-		plugins, unsupported, err := parseMarketplace(dir, id, gitSHA)
+		plugins, unsupported, err := parseMarketplace(root, o.Subpath, id, gitSHA)
 		if err != nil {
 			return nil, err
 		}
 		src.Plugins = plugins
 		src.UnsupportedPlugins = unsupported
 	case model.SourceTypePlugin:
-		plugin, err := parseAPPlugin(dir, id, gitSHA)
+		plugin, err := parseAPPlugin(root, o.Subpath, id, gitSHA)
 		if err != nil {
 			return nil, err
 		}
@@ -201,7 +209,7 @@ func Load(dir, id, origin, gitSHA string) (*model.Source, error) {
 	return src, nil
 }
 
-func parseMarketplace(dir, id, gitSHA string) (plugins []*model.Plugin, unsupported []string, err error) {
+func parseMarketplace(dir, subpath, id, gitSHA string) (plugins []*model.Plugin, unsupported []string, err error) {
 	raw, err := os.ReadFile(filepath.Join(dir, ".claude-plugin", "marketplace.json"))
 	if err != nil {
 		return nil, nil, fmt.Errorf("read marketplace.json: %w", err)
@@ -236,7 +244,7 @@ func parseMarketplace(dir, id, gitSHA string) (plugins []*model.Plugin, unsuppor
 			Name:        pj.Name,
 			Version:     version.Resolve(pj.Version, entry.Version, gitSHA),
 			Description: pj.Description,
-			SourceDir:   sub,
+			SourceDir:   joinSubdir(subpath, sub),
 			Author:      pj.Author.Name,
 			Repository:  pj.Repository,
 		}
@@ -246,7 +254,7 @@ func parseMarketplace(dir, id, gitSHA string) (plugins []*model.Plugin, unsuppor
 	return plugins, unsupported, nil
 }
 
-func parseAPPlugin(dir, id, gitSHA string) (*model.Plugin, error) {
+func parseAPPlugin(dir, subpath, id, gitSHA string) (*model.Plugin, error) {
 	pj, ok := readPluginManifest(filepath.Join(dir, "plugin.json"))
 	if !ok {
 		return nil, fmt.Errorf("parse AP plugin: no plugin.json at root of %q", dir)
@@ -256,7 +264,7 @@ func parseAPPlugin(dir, id, gitSHA string) (*model.Plugin, error) {
 		Name:        pj.Name,
 		Version:     version.Resolve(pj.Version, "", gitSHA),
 		Description: pj.Description,
-		SourceDir:   ".",
+		SourceDir:   joinSubdir(subpath, ""),
 		Author:      pj.Author.Name,
 		Repository:  pj.Repository,
 	}
@@ -364,4 +372,29 @@ func TreeDigest(dir string) string {
 func fileExists(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && !info.IsDir()
+}
+
+// EffectiveRoot is the directory that actually holds the plugin content: the
+// fetched tree, offset by the origin's subpath when one was given.
+func EffectiveRoot(dir, subpath string) string {
+	if subpath == "" {
+		return dir
+	}
+	return filepath.Join(dir, subpath)
+}
+
+// joinSubdir composes a path relative to the source's LocalDir from the
+// origin's subpath and a path relative to the effective root. Install resolves
+// components as LocalDir/SourceDir/Component.Path, so SourceDir must stay
+// anchored at LocalDir even when the plugin lives further down the tree.
+func joinSubdir(subpath, sub string) string {
+	switch {
+	case subpath == "" && sub == "":
+		return "."
+	case subpath == "":
+		return sub
+	case sub == "":
+		return subpath
+	}
+	return filepath.Join(subpath, sub)
 }

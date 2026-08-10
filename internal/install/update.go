@@ -142,11 +142,16 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 			// dir as-is so already-present records can still be reconciled.
 			sha = ""
 		}
-		reloaded, err := source.Load(s.LocalDir, s.ID, s.Origin, sha)
+		// The subpath was resolved at add time and recorded; re-resolving it from
+		// the origin here would re-run ref detection against a tree that may have
+		// moved on. Re-parse only to recover the fetchable base, then carry the
+		// recorded subpath forward verbatim.
+		o := originOf(s)
+		reloaded, err := source.Load(s.LocalDir, o, s.ID, sha)
 		if err != nil {
 			return nil, fmt.Errorf("reload source %q after fetch: %w", s.ID, err)
 		}
-		reloaded.Digest = source.TreeDigest(reloaded.LocalDir)
+		reloaded.Digest = source.TreeDigest(source.EffectiveRoot(reloaded.LocalDir, reloaded.Subpath))
 		fresh[id] = reloaded
 		refreshed[id] = true
 	}
@@ -345,19 +350,20 @@ func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plu
 // archive sources are re-fetched from their origin. Returns the current git SHA
 // ("" when none is available).
 func refetchSource(src *model.Source) (string, error) {
+	base := originOf(src).Base
 	switch src.Kind {
 	case model.OriginNPM:
-		if err := fetchr.NpmPack(src.Origin, src.LocalDir); err != nil {
+		if err := fetchr.NpmPack(base, src.LocalDir); err != nil {
 			return "", err
 		}
 		return "", nil
 	case model.OriginArchive:
-		return fetchr.ArchiveDownload(src.Origin, src.LocalDir)
+		return fetchr.ArchiveDownload(base, src.LocalDir)
 	default: // git-backed sources (marketplace or AP repo/dir)
 		switch src.Type {
 		case model.SourceTypeMarketplace:
 			if !pathExists(src.LocalDir) {
-				return fetchr.GitClone(src.Origin, src.LocalDir)
+				return fetchr.GitClone(base, src.LocalDir)
 			}
 			return fetchr.GitPull(src.LocalDir)
 		case model.SourceTypePlugin:
@@ -466,4 +472,18 @@ func applyFresh(cur []*model.Source, fresh map[string]*model.Source) {
 			cur[i] = f
 		}
 	}
+}
+
+// originOf reconstructs the parsed origin for a recorded source: the fetchable
+// base comes from re-parsing Source.Origin, while the subpath is the one
+// resolved and stored at add time. A source recorded before subpaths existed
+// simply has an empty Subpath and behaves exactly as before.
+func originOf(src *model.Source) source.Origin {
+	o, err := source.ParseOrigin(src.Origin)
+	if err != nil {
+		o = source.PlainOrigin(src.Origin)
+	}
+	o.TreeRest = ""
+	o.Subpath = src.Subpath
+	return o
 }

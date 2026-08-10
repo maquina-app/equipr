@@ -143,6 +143,21 @@ corrupts a real user config. Write its tests first.
   in `Source.UnsupportedPlugins` and are reported.
 - `[RESOLVED audit 2026-08]` **`add` takes the state lock.** It wrote
   `sources.json` unlocked while `update`/`remove` mutate it under the lock.
+- `[RESOLVED subpath]` **A `#subpath` fragment is not part of a clone URL.**
+  `refetchSource` passed `src.Origin` verbatim to `GitClone`/`NpmPack`/
+  `ArchiveDownload`, so an `update` of a subpath source would fetch
+  `https://…/repo#plugins/foo` — invalid. Everything that fetches goes through
+  `originOf(src).Base`; everything that *identifies* keeps the raw origin.
+  `DetectOrigin` is likewise classified from the base, or `pkg.zip#sub` loses
+  its archive suffix and falls through to git.
+- `[RESOLVED subpath]` **`/tree/<ref>/<path>` cannot be split by counting
+  segments** — a branch may contain slashes (`feature/x`). The tail stays
+  unresolved in `Origin.TreeRest` until after the fetch, then splits at the
+  first candidate that is a real ref in the clone. Since equipr clones the
+  default branch shallowly, a ref that resolves *is* the fetched branch; any
+  other is reported with the `#` form as the way forward, never silently
+  resolved against the default branch's tree. The form is http(s)-only: on a
+  local path, a directory named `tree` is a directory.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.
@@ -159,6 +174,13 @@ corrupts a real user config. Write its tests first.
 - **Data model (§5):** `Source`, `Plugin`, `Component`, `InstallRecord`.
 - **Source types (§6):** marketplace vs Agent-Plugins (AP); origin kinds (§6.2/
   §8) git / npm / archive.
+- **Subpath origins (equipr extension):** `<origin>#<subdir>` and forge
+  `/tree/<ref>/<path>` URLs address one plugin inside a multi-package repo.
+  Parsed by `source.ParseOrigin` into `Base` (fetched) + `Subpath` (selected),
+  recorded as `Source.Subpath`, and folded into `Plugin.SourceDir` so install
+  resolves `LocalDir/SourceDir/Path` unchanged. The AP spec defines no
+  multi-plugin index — it roots a plugin at a directory and leaves discovery to
+  clients — so this is addressing only: nothing is required of the repository.
 - **Version cascade (§7):** plugin.json → marketplace entry → git SHA → archive
   digest → `unknown`. Non-semver compare failures = "differ, can't rank", not an
   error (`version.Compare` returns `Incomparable`).

@@ -46,7 +46,7 @@ func archiveSourceHarness(t *testing.T) (string, *config.SourcesStore, *state.St
 	if _, err := fetchr.ArchiveDownload(url, cache); err != nil {
 		t.Fatal(err)
 	}
-	src, err := source.Load(cache, "demo", url, "")
+	src, err := source.Load(cache, source.PlainOrigin(url), "demo", "")
 	if err != nil {
 		t.Fatal(err)
 	}

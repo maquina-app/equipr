@@ -44,3 +44,31 @@ func GitHeadSHA(dest string) (string, error) {
 	}
 	return sha, nil
 }
+
+// GitRefExists reports whether ref names a branch or tag present in the clone
+// at dir. equipr clones shallowly, so only the fetched default branch and the
+// tags reachable from it resolve — which is what makes it a reliable test of
+// "did this URL name the branch we actually have?".
+func GitRefExists(dir, ref string) bool {
+	for _, cand := range []string{"refs/remotes/origin/" + ref, "refs/heads/" + ref, "refs/tags/" + ref} {
+		cmd := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", cand)
+		if err := cmd.Run(); err == nil {
+			return true
+		}
+	}
+	return false
+}
+
+// GitDefaultBranch returns the branch name HEAD points at in the clone at dir,
+// or "" if it cannot be determined. Used only to make an error message concrete.
+func GitDefaultBranch(dir string) string {
+	cmd := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	if b := strings.TrimSpace(string(out)); b != "HEAD" {
+		return b
+	}
+	return ""
+}

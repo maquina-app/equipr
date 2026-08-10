@@ -29,23 +29,36 @@ func runAdd(cmd *cobra.Command, origin string) error {
 		return err
 	}
 
-	id := source.IDFromOrigin(origin)
+	// An origin may name a subdirectory of the fetched tree ("<url>#plugins/foo",
+	// or a forge /tree/<ref>/<path> URL). Only the base is fetched; the subpath
+	// selects which plugin inside it this source refers to.
+	o, err := source.ParseOrigin(origin)
+	if err != nil {
+		return err
+	}
+	id := o.ID()
 	dest := filepath.Join(a.paths.CacheDir, "sources", id)
 
 	// Classify the origin (git / npm / archive) and fetch it (spec §8). Re-add
 	// of an existing source refreshes: git pulls, npm/archive re-fetch.
-	kind := source.DetectOrigin(origin)
-	cmd.PrintErrf("Fetching %s\n", origin)
-	sha, err := fetchr.Fetch(kind, origin, dest)
+	kind := source.DetectOrigin(o.Base)
+	cmd.PrintErrf("Fetching %s\n", o.Base)
+	sha, err := fetchr.Fetch(kind, o.Base, dest)
 	if err != nil {
 		return err
 	}
 
-	src, err := source.Load(dest, id, origin, sha)
+	// A /tree/<ref>/<path> URL cannot be split without knowing the repo's real
+	// refs, so it is resolved now that the clone exists.
+	if err := o.ResolveTree(dest, fetchr.GitRefExists, fetchr.GitDefaultBranch(dest)); err != nil {
+		return err
+	}
+
+	src, err := source.Load(dest, o, id, sha)
 	if err != nil {
 		return err
 	}
-	src.Digest = source.TreeDigest(dest)
+	src.Digest = source.TreeDigest(source.EffectiveRoot(dest, o.Subpath))
 
 	// sources.json is shared with update/remove, which mutate it under the
 	// equipr lock; take the same lock here so a concurrent run cannot clobber

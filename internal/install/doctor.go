@@ -96,11 +96,17 @@ func Doctor(p DoctorParams) ([]DoctorIssue, error) {
 		if s.Digest == "" {
 			continue
 		}
-		if got := source.TreeDigest(s.LocalDir); got != s.Digest {
+		// Digests are taken over the source's effective root — the fetched tree
+		// offset by its subpath — so a subpath source is not reported modified
+		// every time a sibling plugin in the same repository changes. Must match
+		// how add/update compute it, or every subpath source is permanently
+		// "modified" with no command able to clear it.
+		root := source.EffectiveRoot(s.LocalDir, s.Subpath)
+		if got := source.TreeDigest(root); got != s.Digest {
 			issues = append(issues, DoctorIssue{
 				Kind: "modified-cache",
 				Detail: fmt.Sprintf("source %q cache dir %s no longer matches the recorded digest "+
-					"(re-run `equipr add %s` or `equipr update` to refresh)", s.ID, s.LocalDir, s.Origin),
+					"(re-run `equipr add %s` or `equipr update` to refresh)", s.ID, root, s.Origin),
 			})
 		}
 	}
