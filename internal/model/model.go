@@ -41,9 +41,15 @@ type Source struct {
 	// Digest is a sha256 over the fetched source tree (excluding .git), recorded
 	// at add/update time so `equipr doctor` can detect a tampered / regenerated
 	// cache. Empty for sources added before this field existed.
-	Digest   string    `json:"digest,omitempty"`
-	LocalDir string    `json:"local_dir"` // local directory the source was fetched to
-	Plugins  []*Plugin `json:"plugins"`
+	Digest   string `json:"digest,omitempty"`
+	LocalDir string `json:"local_dir"` // local directory the source was fetched to
+	// Subpath is the directory within LocalDir that holds this source's plugin
+	// content, set when the origin named one ("<url>#plugins/foo"). Empty when
+	// the plugin is at the root of the fetched tree. It exists because the Agent
+	// Plugins spec roots a plugin at a directory and defines no multi-plugin
+	// index, so a repo of several packages is addressed one directory at a time.
+	Subpath string    `json:"subpath,omitempty"`
+	Plugins []*Plugin `json:"plugins"`
 	// UnsupportedPlugins names marketplace entries whose source form equipr
 	// cannot resolve inside the fetched tree (remote github/npm/archive
 	// references). They are skipped rather than failing the whole marketplace.

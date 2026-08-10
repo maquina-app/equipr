@@ -68,7 +68,7 @@ func newUpdateHarness(t *testing.T, repo string) (string, *config.SourcesStore, 
 		t.Fatal(err)
 	}
 	sha, _ := fetchr.GitHeadSHA(cache)
-	src, err := source.Load(cache, "test", repo, sha)
+	src, err := source.Load(cache, source.PlainOrigin(repo), "test", sha)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func newUpdateHarness(t *testing.T, repo string) (string, *config.SourcesStore, 
 func installDemoSkill(t *testing.T, cache string, st *state.Store, home string) {
 	t.Helper()
 	sha, _ := fetchr.GitHeadSHA(cache)
-	src, err := source.Load(cache, "test", cache, sha)
+	src, err := source.Load(cache, source.PlainOrigin(cache), "test", sha)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -78,7 +78,33 @@ write outside the cache directory aborts the fetch — and are capped at 512 MiB
 
 A source is either a **marketplace** (`.claude-plugin/marketplace.json` at the
 repo root, plugins in subdirectories) or a single **Agent Plugins** package
-(`plugin.json` at the root). Within each plugin, equipr discovers:
+(`plugin.json` at the root). An origin may name a **subdirectory** of the
+fetched tree, which is how a repository holding several independent AP packages
+is added one package at a time:
+
+```sh
+# explicit form — canonical, works for git, archive, and npm origins
+equipr add https://github.com/mariochavez/skills#plugins/claude-md-auditor
+equipr add https://github.com/mariochavez/skills#plugins/recuerd0-memory-graph
+
+# a forge URL copied out of the browser works too (http/https only)
+equipr add https://github.com/mariochavez/skills/tree/main/plugins/claude-md-auditor
+```
+
+Only the part before the `#` is fetched; the subpath selects which plugin inside
+it the source refers to, and becomes the source's identity — so two plugins from
+one repository do not collide on the repository name. The Agent Plugins spec
+roots a plugin at a directory and defines no multi-plugin index, so this lives
+entirely in the origin: the repository stays a plain collection of spec-clean
+packages with nothing equipr-specific in it.
+
+The `/tree/<ref>/<path>` form is resolved after cloning, against the refs the
+clone actually has, so a branch name containing a slash splits correctly. equipr
+fetches the default branch only; a URL naming any other ref is rejected with a
+pointer to the explicit form rather than silently resolving against the default
+branch's tree. On a local path a directory named `tree` is just a directory.
+
+Within each plugin, equipr discovers:
 
 | Component | Discovered at | Installed as |
 |---|---|---|

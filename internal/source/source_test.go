@@ -78,7 +78,7 @@ func TestDetect(t *testing.T) {
 }
 
 func TestLoadMarketplace(t *testing.T) {
-	src, err := Load(marketplaceFixture(t), "test-market", "https://example.com/test-market", "sha123")
+	src, err := Load(marketplaceFixture(t), PlainOrigin("https://example.com/test-market"), "test-market", "sha123")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestLoadMarketplace(t *testing.T) {
 }
 
 func TestLoadAPPlugin(t *testing.T) {
-	src, err := Load(apFixture(t), "solo", "/tmp/solo", "sha456")
+	src, err := Load(apFixture(t), PlainOrigin("/tmp/solo"), "solo", "sha456")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,7 +180,7 @@ func TestLoadSetsKind(t *testing.T) {
 		"some-pkg":            model.OriginNPM,
 		"https://e.com/p.zip": model.OriginArchive,
 	} {
-		src, err := Load(dir, "id", origin, "")
+		src, err := Load(dir, PlainOrigin(origin), "id", "")
 		if err != nil {
 			t.Fatalf("Load(%q): %v", origin, err)
 		}

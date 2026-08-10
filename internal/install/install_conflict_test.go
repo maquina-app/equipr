@@ -133,7 +133,7 @@ func mustAgents(t *testing.T, home string) []*agent.Agent {
 
 func componentsOf(t *testing.T, cache string) []model.Component {
 	t.Helper()
-	src, err := source.Load(cache, "test", cache, "")
+	src, err := source.Load(cache, source.PlainOrigin(cache), "test", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func componentsOf(t *testing.T, cache string) []model.Component {
 
 func pluginOf(t *testing.T, cache string) *model.Plugin {
 	t.Helper()
-	src, err := source.Load(cache, "test", cache, "")
+	src, err := source.Load(cache, source.PlainOrigin(cache), "test", "")
 	if err != nil {
 		t.Fatal(err)
 	}

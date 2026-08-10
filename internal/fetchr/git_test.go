@@ -70,3 +70,30 @@ func TestGitPullUpdates(t *testing.T) {
 		t.Fatalf("pull did not bring new file: %v", err)
 	}
 }
+
+func TestGitRefExistsAndDefaultBranch(t *testing.T) {
+	src := initRepo(t)
+	git(t, src, "branch", "feature/x")
+	git(t, src, "tag", "v1.0.0")
+
+	dest := filepath.Join(t.TempDir(), "clone")
+	if _, err := GitClone(src, dest); err != nil {
+		t.Fatalf("clone: %v", err)
+	}
+
+	if got := GitDefaultBranch(dest); got != "main" {
+		t.Errorf("GitDefaultBranch = %q, want main", got)
+	}
+	if !GitRefExists(dest, "main") {
+		t.Error("GitRefExists(main) = false on a clone of main")
+	}
+	if GitRefExists(dest, "nope") {
+		t.Error("GitRefExists(nope) = true")
+	}
+	// equipr clones shallow and single-branch, so a sibling branch is absent.
+	// That is what lets ResolveTree reject a /tree/<other-branch>/ URL instead
+	// of silently resolving it against the default branch's tree.
+	if GitRefExists(dest, "feature/x") {
+		t.Error("GitRefExists(feature/x) = true; a shallow default-branch clone should not carry it")
+	}
+}

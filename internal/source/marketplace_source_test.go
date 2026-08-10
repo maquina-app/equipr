@@ -27,7 +27,7 @@ func TestMarketplaceObjectSourceIsSkipped(t *testing.T) {
 		os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("# "+name), 0o644)
 	}
 
-	src, err := Load(dir, "mkt", dir, "")
+	src, err := Load(dir, PlainOrigin(dir), "mkt", "")
 	if err != nil {
 		t.Fatalf("Load must not fail on an unfetchable source form: %v", err)
 	}
@@ -54,7 +54,7 @@ func TestMarketplaceSourceCannotEscapeTree(t *testing.T) {
 	  "plugins": [{"name": "escape", "source": "../../../etc"}]
 	}`), 0o644)
 
-	src, err := Load(dir, "mkt", dir, "")
+	src, err := Load(dir, PlainOrigin(dir), "mkt", "")
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
