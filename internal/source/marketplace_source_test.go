@@ -62,3 +62,45 @@ func TestMarketplaceSourceCannotEscapeTree(t *testing.T) {
 		t.Errorf("a traversing source was resolved: %+v", src.Plugins)
 	}
 }
+
+// A single-plugin marketplace roots its one entry at the repository itself
+// ("./"). That normalizes to an empty subdir, which used to be indistinguishable
+// from "equipr cannot resolve this source" — so the whole marketplace reported
+// zero plugins and one skipped entry (github.com/coreyhaines31/marketingskills).
+func TestMarketplaceRootSourceResolves(t *testing.T) {
+	for _, form := range []string{`"./"`, `"."`, `{"source": "./"}`} {
+		t.Run(form, func(t *testing.T) {
+			dir := t.TempDir()
+			os.MkdirAll(filepath.Join(dir, ".claude-plugin"), 0o755)
+			os.WriteFile(filepath.Join(dir, ".claude-plugin", "marketplace.json"), []byte(`{
+			  "name": "mkt",
+			  "plugins": [{"name": "root-one", "version": "2.10.0", "source": `+form+`}]
+			}`), 0o644)
+			skill := filepath.Join(dir, "skills", "seo")
+			os.MkdirAll(skill, 0o755)
+			os.WriteFile(filepath.Join(skill, "SKILL.md"), []byte("# seo"), 0o644)
+
+			src, err := Load(dir, PlainOrigin(dir), "mkt", "")
+			if err != nil {
+				t.Fatalf("Load: %v", err)
+			}
+			if len(src.UnsupportedPlugins) != 0 {
+				t.Errorf("UnsupportedPlugins = %v, want none", src.UnsupportedPlugins)
+			}
+			if len(src.Plugins) != 1 {
+				t.Fatalf("got %d plugin(s), want 1", len(src.Plugins))
+			}
+			p := src.Plugins[0]
+			if p.Name != "root-one" || p.Version != "2.10.0" {
+				t.Errorf("plugin = %s %s, want root-one 2.10.0", p.Name, p.Version)
+			}
+			// SourceDir "." keeps install resolving LocalDir/SourceDir/Path.
+			if p.SourceDir != "." {
+				t.Errorf("SourceDir = %q, want \".\"", p.SourceDir)
+			}
+			if len(p.Skills) != 1 || p.Skills[0].Name != "seo" {
+				t.Errorf("skills = %+v, want the root skills/seo", p.Skills)
+			}
+		})
+	}
+}

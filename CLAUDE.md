@@ -173,6 +173,14 @@ corrupts a real user config. Write its tests first.
   "no agents" `$HOME` detect three of them. Any test asserting absence must
   point `$PATH` at an empty dir (`fakeEnvWithAgents(t, false)`,
   `agent.emptyPath`), and must therefore not shell out to git/npm.
+- `[RESOLVED 2026-08]` **A marketplace entry with `"source": "./"` was
+  reported unfetchable.** `normalizeSubdir` returned `""` for both "the source
+  root" and "this path escapes the tree", and `parseMarketplace` treated any
+  empty subdir as unresolvable — so a single-plugin marketplace that roots its
+  entry at the repo (`coreyhaines31/marketingskills`) loaded 0 plugins and
+  skipped its only one. `normalizeSubdir` now returns `(sub, ok)`: root is
+  `("", true)`, an escape is `("", false)`. `origin.go` keeps rejecting a `#`
+  fragment that resolves to root — a fragment must name a subdirectory.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.

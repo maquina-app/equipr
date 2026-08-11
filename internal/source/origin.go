@@ -62,7 +62,7 @@ func ParseOrigin(raw string) (Origin, error) {
 		if frag == "" {
 			return Origin{}, fmt.Errorf("origin %q ends in '#' with no subdirectory after it", raw)
 		}
-		sub := normalizeSubdir(frag)
+		sub, _ := normalizeSubdir(frag)
 		if sub == "" {
 			return Origin{}, fmt.Errorf("subdirectory %q in origin %q must be a relative path inside the source", frag, raw)
 		}
@@ -105,7 +105,7 @@ func (o *Origin) ResolveTree(dir string, refExists func(dir, ref string) bool, d
 		}
 		sub := ""
 		if i < len(rest) {
-			sub = normalizeSubdir(rest[i+1:])
+			sub, _ = normalizeSubdir(rest[i+1:])
 			if sub == "" && strings.TrimSpace(rest[i+1:]) != "" {
 				return fmt.Errorf("subdirectory %q in origin %q must be a relative path inside the source", rest[i+1:], o.Raw)
 			}

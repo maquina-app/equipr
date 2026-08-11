@@ -75,7 +75,7 @@ func marketplaceSubdir(raw json.RawMessage) (string, bool) {
 		if str == "" {
 			return "", false
 		}
-		return normalizeSubdir(str), true
+		return normalizeSubdir(str)
 	}
 	var obj struct {
 		Source string `json:"source"`
@@ -86,23 +86,30 @@ func marketplaceSubdir(raw json.RawMessage) (string, bool) {
 	}
 	// git-subdir and relative-path object forms carry an in-tree path.
 	if obj.Path != "" && !strings.Contains(obj.Path, "://") {
-		return normalizeSubdir(obj.Path), true
+		return normalizeSubdir(obj.Path)
 	}
 	if obj.Source != "" && strings.HasPrefix(obj.Source, "./") {
-		return normalizeSubdir(obj.Source), true
+		return normalizeSubdir(obj.Source)
 	}
 	return "", false
 }
 
-// normalizeSubdir trims a marketplace path to a clean relative subdirectory and
-// refuses anything that would escape the source tree.
-func normalizeSubdir(p string) string {
+// normalizeSubdir trims a marketplace path to a clean relative subdirectory.
+// ok is false only for a path that would escape the source tree; an empty
+// subdir with ok=true means the source root ("./" or "."), which is how a
+// single-plugin marketplace addresses the repository it lives in. The two must
+// stay distinguishable: conflating "root" with "unresolvable" made every such
+// marketplace report zero plugins.
+func normalizeSubdir(p string) (string, bool) {
 	p = strings.TrimPrefix(strings.TrimSpace(p), "./")
 	p = filepath.Clean(p)
-	if p == "." || filepath.IsAbs(p) || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
-		return ""
+	if filepath.IsAbs(p) || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
+		return "", false
 	}
-	return p
+	if p == "." {
+		return "", true
+	}
+	return p, true
 }
 
 // pluginJSON is the shared manifest shape read from either a Claude Code
@@ -221,10 +228,10 @@ func parseMarketplace(dir, subpath, id, gitSHA string) (plugins []*model.Plugin,
 
 	for _, entry := range mf.Plugins {
 		sub, ok := marketplaceSubdir(entry.Source)
-		if !ok || sub == "" {
+		if !ok {
 			// A source equipr cannot resolve inside the fetched tree (a remote
-			// github/npm/archive reference). Skip this plugin and keep the rest
-			// of the marketplace usable.
+			// github/npm/archive reference, or a path escaping the tree). Skip
+			// this plugin and keep the rest of the marketplace usable.
 			unsupported = append(unsupported, entry.Name)
 			continue
 		}
