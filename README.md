@@ -368,3 +368,7 @@ curl -fsSL https://github.com/maquina-app/equipr/releases/latest/download/instal
 Ready-to-use manifests live in [`examples/`](examples/): a single-plugin Agent
 Plugins package (`ap-plugin/`) and a Claude Code marketplace (`marketplace/`).
 Use them to try `equipr add` against a local path without a network fetch.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
