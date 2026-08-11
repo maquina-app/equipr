@@ -26,10 +26,34 @@ byte is preserved.
 
 ## Install
 
-Build from source (Go 1.24+, matching `go.mod`):
+```sh
+# Homebrew (macOS / Linux)
+brew install maquina-app/tap/equipr
+
+# or the install script — latest release, checksum-verified;
+# installs to /usr/local/bin when writable, else ~/.local/bin
+curl -fsSL https://github.com/maquina-app/equipr/releases/latest/download/install.sh | sh
+```
+
+`.deb` / `.rpm` packages and raw archives (darwin, linux, windows × amd64,
+arm64) are on the [releases page](https://github.com/maquina-app/equipr/releases).
+
+### Build it yourself
+
+Go 1.24+, matching `go.mod`. To build and install in one step, straight onto
+your `PATH`:
 
 ```sh
-go build -o equipr ./cmd/equipr
+go build -o ~/.local/bin/equipr ./cmd/equipr   # or any directory on your PATH
+```
+
+`go install ./cmd/equipr` works too, but it lands in `$(go env GOPATH)/bin`,
+which is not on everyone's `PATH`.
+
+Just to try it, without installing anywhere:
+
+```sh
+go build -o equipr ./cmd/equipr && ./equipr --version
 ```
 
 ## Commands
@@ -353,18 +377,12 @@ codesigned so they run on Apple Silicon.
 See `CLAUDE.md` → **Release procedure** for the full steps. The goreleaser
 setup mirrors `maquina-app/recuerd0-cli`.
 
-## Installing a release
-
-```sh
-# via Homebrew (once a release is published to maquina-app/homebrew-tap)
-brew install maquina-app/tap/equipr
-
-# curl one-liner (installs the latest GitHub release, checksum-verified)
-curl -fsSL https://github.com/maquina-app/equipr/releases/latest/download/install.sh | sh
-```
-
 ## Examples
 
 Ready-to-use manifests live in [`examples/`](examples/): a single-plugin Agent
 Plugins package (`ap-plugin/`) and a Claude Code marketplace (`marketplace/`).
 Use them to try `equipr add` against a local path without a network fetch.
+
+## License
+
+MIT — see [LICENSE](LICENSE).
