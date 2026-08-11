@@ -15,18 +15,12 @@ import (
 // the agent is configured under $HOME, on $PATH, or both — so an unexpected
 // entry (or absentee) is explainable without a second command.
 func SelectAgents(present []agent.Presence) ([]*agent.Agent, error) {
-	labels := make([]string, 0, len(present))
-	byLabel := make(map[string]*agent.Agent, len(present))
-	for _, p := range present {
-		label := fmt.Sprintf("%s (%s)", p.Agent.ID, p.Evidence())
-		labels = append(labels, label)
-		byLabel[label] = p.Agent
-	}
+	choices, byLabel := agentChoices(present)
 
 	var picked []string
 	err := multiSelect("Install into which agents?",
-		"Installed or configured agents only; space toggles, enter confirms",
-		labels, &picked).Run()
+		"Agents on $PATH are pre-checked; space toggles, enter confirms",
+		choices, &picked).Run()
 	if err != nil {
 		return nil, err
 	}
@@ -37,28 +31,64 @@ func SelectAgents(present []agent.Presence) ([]*agent.Agent, error) {
 	return out, nil
 }
 
-// multiSelect builds the prompt both pickers use, with every option
-// pre-checked. Kept as one constructor so the composition is testable: the
-// pre-checking is easy to lose in the builder chain, and losing it silently
+// choice is one row of a picker: its label, and whether it starts checked.
+type choice struct {
+	label   string
+	checked bool
+}
+
+// multiSelect builds the prompt both pickers use. Kept as one constructor so
+// the composition is testable: huh re-derives selection from the bound value,
+// so pre-checking is easy to lose in the builder chain, and losing it silently
 // turns enter into "install nothing".
-func multiSelect(title, description string, labels []string, picked *[]string) *huh.MultiSelect[string] {
+func multiSelect(title, description string, choices []choice, picked *[]string) *huh.MultiSelect[string] {
+	opts := make([]huh.Option[string], 0, len(choices))
+	for _, c := range choices {
+		opts = append(opts, huh.NewOption(c.label, c.label).Selected(c.checked))
+	}
 	return huh.NewMultiSelect[string]().
 		Title(title).
 		Description(description).
-		Options(allSelected(labels)...).
+		Options(opts...).
 		Value(picked)
 }
 
-// allSelected builds multi-select options with every entry pre-checked. huh
-// toggles an option with space and submits with enter, so an empty default
-// turns the common case — "install the thing I just named" — into a silent
-// no-op: the user presses enter, nothing is selected, and nothing installs.
-func allSelected(labels []string) []huh.Option[string] {
-	opts := huh.NewOptions(labels...)
-	for i := range opts {
-		opts[i] = opts[i].Selected(true)
+// agentChoices builds the agent picker's rows, pre-checking only agents whose
+// binary is on $PATH. A config dir alone often means the agent was uninstalled
+// and left its directory behind, and pressing enter should not push skills into
+// a directory nothing reads — but the config-only agent is still listed, since
+// an agent installed outside $PATH is a real case.
+//
+// If nothing is on $PATH there is nothing to prefer, so everything is checked:
+// a picker with no checked rows makes enter a silent no-op, which is the bug
+// pre-checking exists to prevent.
+func agentChoices(present []agent.Presence) ([]choice, map[string]*agent.Agent) {
+	anyInstalled := false
+	for _, p := range present {
+		if p.BinaryPath != "" {
+			anyInstalled = true
+			break
+		}
 	}
-	return opts
+	choices := make([]choice, 0, len(present))
+	byLabel := make(map[string]*agent.Agent, len(present))
+	for _, p := range present {
+		label := fmt.Sprintf("%s (%s)", p.Agent.ID, p.Evidence())
+		choices = append(choices, choice{label: label, checked: !anyInstalled || p.BinaryPath != ""})
+		byLabel[label] = p.Agent
+	}
+	return choices, byLabel
+}
+
+// allChecked marks every label as pre-checked. huh toggles with space and
+// submits with enter, so a picker with nothing checked turns the common case —
+// "install the thing I just named" — into a silent no-op.
+func allChecked(labels []string) []choice {
+	out := make([]choice, 0, len(labels))
+	for _, l := range labels {
+		out = append(out, choice{label: l, checked: true})
+	}
+	return out
 }
 
 // SelectComponents prompts the user to pick which components of a plugin to
@@ -91,7 +121,7 @@ func SelectComponents(plugin *model.Plugin) ([]model.Component, error) {
 	var picked []string
 	err := multiSelect("Select components to install",
 		"All are selected; space toggles, enter confirms",
-		labels, &picked).Run()
+		allChecked(labels), &picked).Run()
 	if err != nil {
 		return nil, err
 	}

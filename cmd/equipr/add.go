@@ -43,6 +43,11 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	// Classify the origin (git / npm / archive) and fetch it (spec §8). Re-add
 	// of an existing source refreshes: git pulls, npm/archive re-fetch.
 	kind := source.DetectOrigin(o.Base)
+	// Catch a local path no fetcher can use before shelling out, so the failure
+	// names the real problem instead of arriving as a git clone error.
+	if err := source.CheckLocalOrigin(o.Base, kind); err != nil {
+		return err
+	}
 	cmd.PrintErrf("Fetching %s\n", o.Base)
 	sha, err := fetchr.Fetch(kind, o.Base, dest)
 	if err != nil {

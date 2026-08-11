@@ -173,6 +173,37 @@ func hasPath(dir, sub string) bool {
 	return err == nil
 }
 
+// CheckLocalOrigin rejects a local path that classification will hand to a
+// fetcher that cannot do anything with it. DetectOrigin resolves any existing
+// path it does not recognise to git (os.Stat succeeding is the whole test), so
+// pointing equipr at an ordinary directory used to surface as a raw
+// `git clone: repository does not exist` — git phrasing a failure equipr
+// already had enough information to explain. Returns nil for anything remote,
+// which is every origin the caller cannot inspect locally.
+func CheckLocalOrigin(base string, kind model.OriginKind) error {
+	o := strings.TrimSpace(base)
+	if o == "" || strings.Contains(o, "://") || strings.HasPrefix(o, "git@") {
+		return nil
+	}
+	fi, err := os.Stat(o)
+	if err != nil {
+		return nil // not a local path; npm package names land here
+	}
+	if kind == model.OriginArchive {
+		return fmt.Errorf("%s is a local archive; equipr fetches archives over http(s) only, "+
+			"so extract it and add the directory instead", o)
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("%s is a file, not a source; add the directory that holds "+
+			"plugin.json or .claude-plugin/marketplace.json", o)
+	}
+	if hasPath(o, ".git") || hasPath(o, "package.json") {
+		return nil
+	}
+	return fmt.Errorf("%s is neither a git repository nor an npm package directory; "+
+		"a local source must be one or the other (run `git init` there, or point equipr at a remote origin)", o)
+}
+
 // Load parses a fetched source tree into a model.Source. dir is the root of the
 // fetched tree; o.Subpath, when set, names the directory inside it that actually
 // holds the plugin, so a repository of several independent Agent Plugins

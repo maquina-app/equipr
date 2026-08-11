@@ -12,17 +12,16 @@
 
 An agent is offered as an install target when **either** signal is present: a
 newly installed agent has no config dir until its first run, and a config dir
-outlives an uninstalled agent. The interactive picker pre-selects every agent it
-found and labels each with the evidence (`configured`, `on PATH`, or both).
+outlives an uninstalled agent. The interactive picker lists every agent it found,
+labelled with the evidence (`configured`, `on PATH`, or both), and pre-checks the
+ones on `$PATH` — a config dir left behind by an uninstalled agent should not be
+a default target. If nothing is on `$PATH`, everything is pre-checked instead.
 
 It never registers as a native plugin and never touches a config key it doesn't
 own: every write into a shared agent config file (`~/.claude.json`,
 `~/.codex/config.toml`, `~/.config/opencode/opencode.json`,
 `~/.config/mcp/mcp.json`) is a targeted single-key merge, so every unrelated
 byte is preserved.
-
-> `CLAUDE.md` (symlinked as `AGENTS.md`) is the living development log —
-> constraints, gotchas, and per-phase decisions.
 
 ## Install
 
@@ -141,29 +140,28 @@ Plugin: marketing-skills
 ```
 
 Install one skill. With no `--yes`, equipr prompts for the agents to install
-into. Every agent it found is pre-checked, labelled with the evidence that put
-it on the list — space toggles, enter confirms:
+into. Agents on `$PATH` are pre-checked; a config-only agent is listed but left
+unchecked — space toggles, enter confirms:
 
 ```console
 $ equipr install marketingskills/marketing-skills:seo-audit
   Install into which agents?
-  Installed or configured agents only; space toggles, enter confirms
+  Agents on $PATH are pre-checked; space toggles, enter confirms
   > ✓ claude-code (configured, on PATH)
-    ✓ codex (configured)
+      codex (configured)
     ✓ opencode (configured, on PATH)
     ✓ pi (configured, on PATH)
 
-Installed 1 component(s) into 4 agent(s):
+Installed 1 component(s) into 3 agent(s):
   [claude-code] seo-audit (copy -> ~/.claude/skills/seo-audit)
-  [codex] seo-audit (copy -> ~/.codex/skills/seo-audit)
   [opencode] seo-audit (symlink -> ~/.config/opencode/skills/seo-audit)
   [pi] seo-audit (symlink -> ~/.pi/agent/skills/seo-audit)
 ```
 
 `configured` means the agent's config directory exists; `on PATH` means its
-binary is installed. Either is enough to be offered — a freshly installed agent
-has no config directory until its first run — so check the labels if an entry
-surprises you.
+binary is installed. Either is enough to be *offered* — a freshly installed
+agent has no config directory until its first run — but only `on PATH` is enough
+to be *pre-checked*, which is why `codex` above is listed and skipped.
 
 `status` reports every recorded install, and `doctor` checks their health:
 
@@ -240,7 +238,7 @@ way.
 Install into the agents you pick:
 
 ```sh
-# interactive: pick agents and components, both pre-checked
+# interactive: pick agents (those on $PATH pre-checked) and components
 equipr install marketingskills/marketing-skills
 
 # non-interactive: every present agent, every component, auto-accept conflicts
@@ -366,6 +364,9 @@ standard location (zsh): `equipr completion zsh > ${fpath[1]}/_equipr`.
   there is no way to pin a tag, branch, or commit.
 - **Skills are installed globally only** (each agent's personal skills dir).
   Project-scoped installs are not supported.
+- **Subagents are not a component type.** A plugin whose content is an `agents/`
+  directory (Claude Code subagents) resolves with no installable components;
+  equipr handles skills, commands, and MCP servers.
 
 ## Releases
 
