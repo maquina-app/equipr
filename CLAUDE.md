@@ -1,10 +1,9 @@
 # CLAUDE.md — equipr working notes for agents
 
-> `AGENTS.md` is a **symlink** to this file — edit `CLAUDE.md` only. Read it at
-> the start of every session. Append to the traps log rather than rewriting it:
-> each entry is a bug that actually happened. Per-phase build history lives in
-> `docs/DECISIONS.md` — local reference only, like everything under `docs/`,
-> which is gitignored and never committed.
+> `AGENTS.md` is a **symlink** to this file — edit `CLAUDE.md` only. Read it at the
+> start of every session. **Append** to the traps log, never rewrite: each entry is a
+> bug that actually happened. `docs/` is gitignored local reference (`docs/DECISIONS.md`
+> holds build history) — on disk, never committed.
 
 ## Critical constraints
 
@@ -30,9 +29,7 @@
   CI uses `go-version: stable`.
 - **Never test installs against the real `$HOME`.** Tests set `HOME`/`XDG_*` to
   a temp dir; manual checks use `./sandbox/{home,config,state,cache}`.
-- Real marketplaces for e2e checks: `coreyhaines31/marketingskills`,
-  `maquina-app/rails-claude-code`. Unit tests build local git fixtures in
-  `t.TempDir()` — no network.
+- e2e marketplaces: `coreyhaines31/marketingskills`, `maquina-app/rails-claude-code`.
 
 ## Non-obvious stack choices (do not substitute without asking)
 
@@ -53,10 +50,9 @@ The agent reads `go.mod` for the dependency list. These are the choices whose
 
 ## Repo layout
 
-`internal/` mirrors the pipeline: `model` → `source` (manifest parsing) →
-`fetchr` (git/npm/archive) → `version` (§7 cascade) → `agent` (one file per
-target) → `install` (orchestration) → `state`/`config` (persistence).
-Plus `mcpmerge`, `ui`, `errcode`. `cmd/equipr/` is one file per command.
+`internal/` mirrors the pipeline: `model` → `source` → `fetchr` → `version` →
+`agent` (one file per target) → `install` → `state`/`config`, plus `mcpmerge`,
+`ui`, `errcode`; `cmd/equipr/` is one file per command.
 
 **`internal/mcpmerge` is the highest-risk package** — a bug there silently
 corrupts a real user config. Write its tests first.
@@ -188,18 +184,17 @@ corrupts a real user config. Write its tests first.
   §8) git / npm / archive.
 - **Subpath origins (equipr extension):** `<origin>#<subdir>` and forge
   `/tree/<ref>/<path>` URLs address one plugin inside a multi-package repo.
-  Parsed by `source.ParseOrigin` into `Base` (fetched) + `Subpath` (selected),
-  recorded as `Source.Subpath`, and folded into `Plugin.SourceDir` so install
-  resolves `LocalDir/SourceDir/Path` unchanged. The AP spec defines no
-  multi-plugin index — it roots a plugin at a directory and leaves discovery to
-  clients — so this is addressing only: nothing is required of the repository.
+  `source.ParseOrigin` splits into `Base` (fetched) + `Subpath` (selected),
+  recorded as `Source.Subpath` and folded into `Plugin.SourceDir` so install
+  resolves `LocalDir/SourceDir/Path` unchanged. Addressing only — the AP spec
+  roots a plugin at a directory and leaves discovery to clients, so nothing is
+  required of the repo.
 - **Version cascade (§7):** plugin.json → marketplace entry → git SHA → archive
   digest → `unknown`. Non-semver compare failures = "differ, can't rank", not an
   error (`version.Compare` returns `Incomparable`).
 - **Fetch (§8):** git clone/pull, `npm pack`, archive download (512 MiB cap).
 - **§9.4:** commands normalize to `<name>/SKILL.md` everywhere.
-- **§10.2:** COPY for claude-code/codex, SYMLINK for opencode/pi (individual
-  components only). `--mechanism` is an explicit override.
+- **§10.2:** COPY for claude-code/codex, SYMLINK for opencode/pi — see constraint 5.
 - **§10.3:** local-modification check via content hash; `--on-conflict` across
   install + update.
 - **§11:** update does 6 steps, auto re-applies to every recorded install.
