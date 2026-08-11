@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,7 +76,7 @@ func marketplaceSubdir(raw json.RawMessage) (string, bool) {
 		if str == "" {
 			return "", false
 		}
-		return normalizeSubdir(str), true
+		return normalizeSubdir(str)
 	}
 	var obj struct {
 		Source string `json:"source"`
@@ -86,23 +87,30 @@ func marketplaceSubdir(raw json.RawMessage) (string, bool) {
 	}
 	// git-subdir and relative-path object forms carry an in-tree path.
 	if obj.Path != "" && !strings.Contains(obj.Path, "://") {
-		return normalizeSubdir(obj.Path), true
+		return normalizeSubdir(obj.Path)
 	}
 	if obj.Source != "" && strings.HasPrefix(obj.Source, "./") {
-		return normalizeSubdir(obj.Source), true
+		return normalizeSubdir(obj.Source)
 	}
 	return "", false
 }
 
-// normalizeSubdir trims a marketplace path to a clean relative subdirectory and
-// refuses anything that would escape the source tree.
-func normalizeSubdir(p string) string {
+// normalizeSubdir trims a marketplace path to a clean relative subdirectory.
+// ok is false only for a path that would escape the source tree; an empty
+// subdir with ok=true means the source root ("./" or "."), which is how a
+// single-plugin marketplace addresses the repository it lives in. The two must
+// stay distinguishable: conflating "root" with "unresolvable" made every such
+// marketplace report zero plugins.
+func normalizeSubdir(p string) (string, bool) {
 	p = strings.TrimPrefix(strings.TrimSpace(p), "./")
 	p = filepath.Clean(p)
-	if p == "." || filepath.IsAbs(p) || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
-		return ""
+	if filepath.IsAbs(p) || p == ".." || strings.HasPrefix(p, ".."+string(filepath.Separator)) {
+		return "", false
 	}
-	return p
+	if p == "." {
+		return "", true
+	}
+	return p, true
 }
 
 // pluginJSON is the shared manifest shape read from either a Claude Code
@@ -221,10 +229,10 @@ func parseMarketplace(dir, subpath, id, gitSHA string) (plugins []*model.Plugin,
 
 	for _, entry := range mf.Plugins {
 		sub, ok := marketplaceSubdir(entry.Source)
-		if !ok || sub == "" {
+		if !ok {
 			// A source equipr cannot resolve inside the fetched tree (a remote
-			// github/npm/archive reference). Skip this plugin and keep the rest
-			// of the marketplace usable.
+			// github/npm/archive reference, or a path escaping the tree). Skip
+			// this plugin and keep the rest of the marketplace usable.
 			unsupported = append(unsupported, entry.Name)
 			continue
 		}
@@ -248,7 +256,9 @@ func parseMarketplace(dir, subpath, id, gitSHA string) (plugins []*model.Plugin,
 			Author:      pj.Author.Name,
 			Repository:  pj.Repository,
 		}
-		discoverComponents(p, pluginDir)
+		if err := discoverComponents(p, pluginDir); err != nil {
+			return nil, nil, fmt.Errorf("plugin %q: %w", entry.Name, err)
+		}
 		plugins = append(plugins, p)
 	}
 	return plugins, unsupported, nil
@@ -268,54 +278,126 @@ func parseAPPlugin(dir, subpath, id, gitSHA string) (*model.Plugin, error) {
 		Author:      pj.Author.Name,
 		Repository:  pj.Repository,
 	}
-	discoverComponents(p, dir)
+	if err := discoverComponents(p, dir); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
 // discoverComponents scans a plugin directory for skills/, commands/, and mcp
 // components, populating the Plugin in place.
-func discoverComponents(p *model.Plugin, dir string) {
-	skillsDir := filepath.Join(dir, "skills")
-	if entries, err := os.ReadDir(skillsDir); err == nil {
-		for _, e := range entries {
-			if !e.IsDir() {
-				continue
-			}
-			if fileExists(filepath.Join(skillsDir, e.Name(), "SKILL.md")) {
-				p.Skills = append(p.Skills, model.Component{
-					Type: model.ComponentSkill,
-					Name: e.Name(),
-					Path: filepath.Join("skills", e.Name()),
-				})
-			}
-		}
+func discoverComponents(p *model.Plugin, dir string) error {
+	skills, err := discoverSkills(dir)
+	if err != nil {
+		return err
 	}
-
-	commandsDir := filepath.Join(dir, "commands")
-	if entries, err := os.ReadDir(commandsDir); err == nil {
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			if strings.HasSuffix(e.Name(), ".md") {
-				name := strings.TrimSuffix(e.Name(), ".md")
-				p.Commands = append(p.Commands, model.Component{
-					Type: model.ComponentCommand,
-					Name: name,
-					Path: filepath.Join("commands", e.Name()),
-				})
-			}
-		}
+	commands, err := discoverCommands(dir)
+	if err != nil {
+		return err
 	}
+	// Skills and commands share one flat install namespace: a skill lands at
+	// <skills-dir>/<name>, a command at <skills-dir>/<name>/SKILL.md (§9.4), so
+	// a name used by both would have one clobber the other.
+	if err := checkCollisions(append(append([]model.Component{}, skills...), commands...)); err != nil {
+		return err
+	}
+	p.Skills, p.Commands = skills, commands
 
 	if entries := parseMCPServers(filepath.Join(dir, "mcp.json")); len(entries) > 0 {
 		p.MCPServers = entries
 	}
-
-	// Sort for deterministic output.
-	sort.Slice(p.Skills, func(i, j int) bool { return p.Skills[i].Name < p.Skills[j].Name })
-	sort.Slice(p.Commands, func(i, j int) bool { return p.Commands[i].Name < p.Commands[j].Name })
+	return nil
 }
+
+// discoverSkills walks skills/ for directories holding a SKILL.md. The walk is
+// recursive because repos commonly group skills in category directories
+// (skills/engineering/tdd/SKILL.md) — a one-level scan silently found nothing
+// in those. A skill is named by its own directory, not its path, since that is
+// the name its author documents and the name every agent shows; the tree is
+// only organisation. Descent stops at a skill so files it bundles cannot be
+// mistaken for skills of their own.
+func discoverSkills(dir string) ([]model.Component, error) {
+	root := filepath.Join(dir, "skills")
+	var out []model.Component
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil || !d.IsDir() {
+			return nil //nolint:nilerr // an unreadable subtree yields no skills, not a failure
+		}
+		if path != root && skipDirName(d.Name()) {
+			return fs.SkipDir
+		}
+		if !fileExists(filepath.Join(path, "SKILL.md")) {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, model.Component{Type: model.ComponentSkill, Name: d.Name(), Path: rel})
+		return fs.SkipDir
+	})
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("scan skills of %s: %w", dir, err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// discoverCommands walks commands/ for .md files, at any depth, for the same
+// grouping reason as discoverSkills. A command is named by its file.
+func discoverCommands(dir string) ([]model.Component, error) {
+	root := filepath.Join(dir, "commands")
+	var out []model.Component
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil //nolint:nilerr // unreadable subtree, not a failure
+		}
+		if d.IsDir() {
+			if path != root && skipDirName(d.Name()) {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(d.Name(), ".md") {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return err
+		}
+		out = append(out, model.Component{
+			Type: model.ComponentCommand,
+			Name: strings.TrimSuffix(d.Name(), ".md"),
+			Path: rel,
+		})
+		return nil
+	})
+	if err != nil && !os.IsNotExist(err) {
+		return nil, fmt.Errorf("scan commands of %s: %w", dir, err)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out, nil
+}
+
+// checkCollisions rejects two components that would install to the same name.
+// Naming by leaf keeps the author's name intact but is not unique across a
+// tree, and the alternative to reporting it is one component silently
+// overwriting the other in the user's agent.
+func checkCollisions(comps []model.Component) error {
+	seen := make(map[string]string, len(comps))
+	for _, c := range comps {
+		if first, dup := seen[c.Name]; dup {
+			return fmt.Errorf("two components are both named %q (%s and %s); "+
+				"they would install to the same path, so rename one upstream", c.Name, first, c.Path)
+		}
+		seen[c.Name] = c.Path
+	}
+	return nil
+}
+
+// skipDirName reports whether a directory is not part of a plugin's content —
+// dotfiles (.git and friends) are skipped wherever they appear in the walk.
+func skipDirName(name string) bool { return strings.HasPrefix(name, ".") }
 
 func readPluginManifest(path string) (*pluginJSON, bool) {
 	raw, err := os.ReadFile(path)

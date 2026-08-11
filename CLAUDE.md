@@ -1,10 +1,9 @@
 # CLAUDE.md — equipr working notes for agents
 
-> `AGENTS.md` is a **symlink** to this file — edit `CLAUDE.md` only. Read it at
-> the start of every session. Append to the traps log rather than rewriting it:
-> each entry is a bug that actually happened. Per-phase build history lives in
-> `docs/DECISIONS.md` — local reference only, like everything under `docs/`,
-> which is gitignored and never committed.
+> `AGENTS.md` is a **symlink** to this file — edit `CLAUDE.md` only. Read it at the
+> start of every session. **Append** to the traps log, never rewrite: each entry is a
+> bug that actually happened. `docs/` is gitignored local reference (`docs/DECISIONS.md`
+> holds build history) — on disk, never committed.
 
 ## Critical constraints
 
@@ -30,9 +29,7 @@
   CI uses `go-version: stable`.
 - **Never test installs against the real `$HOME`.** Tests set `HOME`/`XDG_*` to
   a temp dir; manual checks use `./sandbox/{home,config,state,cache}`.
-- Real marketplaces for e2e checks: `coreyhaines31/marketingskills`,
-  `maquina-app/rails-claude-code`. Unit tests build local git fixtures in
-  `t.TempDir()` — no network.
+- e2e marketplaces: `coreyhaines31/marketingskills`, `maquina-app/rails-claude-code`.
 
 ## Non-obvious stack choices (do not substitute without asking)
 
@@ -53,10 +50,9 @@ The agent reads `go.mod` for the dependency list. These are the choices whose
 
 ## Repo layout
 
-`internal/` mirrors the pipeline: `model` → `source` (manifest parsing) →
-`fetchr` (git/npm/archive) → `version` (§7 cascade) → `agent` (one file per
-target) → `install` (orchestration) → `state`/`config` (persistence).
-Plus `mcpmerge`, `ui`, `errcode`. `cmd/equipr/` is one file per command.
+`internal/` mirrors the pipeline: `model` → `source` → `fetchr` → `version` →
+`agent` (one file per target) → `install` → `state`/`config`, plus `mcpmerge`,
+`ui`, `errcode`; `cmd/equipr/` is one file per command.
 
 **`internal/mcpmerge` is the highest-risk package** — a bug there silently
 corrupts a real user config. Write its tests first.
@@ -158,6 +154,45 @@ corrupts a real user config. Write its tests first.
   other is reported with the `#` form as the way forward, never silently
   resolved against the default branch's tree. The form is http(s)-only: on a
   local path, a directory named `tree` is a directory.
+- `[RESOLVED 2026-08]` **Both `huh` multi-selects defaulted to nothing
+  selected.** huh toggles with space and submits with enter, so `equipr install
+  <src>/<plugin>` followed by enter picked no components and installed nothing —
+  and the failure message claimed *the plugin* had no installable components.
+  Options are now pre-checked (`ui.allSelected`) with a "space toggles, enter
+  confirms" hint, the empty-plugin check moved ahead of every prompt, and
+  "nothing selected" has its own message.
+- `[RESOLVED 2026-08]` **`Source.AddedAt` was never stamped** — nothing in
+  non-test code set it, so every entry in `sources.json` serialized as
+  `0001-01-01T00:00:00Z`. `add` stamps it; `upsertSource` (re-add) and
+  `applyFresh` (update) carry the original forward instead of resetting it,
+  backfilling legacy zero values.
+- `[RESOLVED 2026-08]` **Agent detection is config dir OR binary on `$PATH`**
+  (`agent.Presences`/`Present`); the prompt labels each option with which
+  signal fired. Consequence for tests: detection is no longer a pure function
+  of the fake `$HOME` — a host with `claude`/`opencode`/`pi` installed makes a
+  "no agents" `$HOME` detect three of them. Any test asserting absence must
+  point `$PATH` at an empty dir (`fakeEnvWithAgents(t, false)`,
+  `agent.emptyPath`), and must therefore not shell out to git/npm.
+- `[RESOLVED 2026-08]` **A marketplace entry with `"source": "./"` was
+  reported unfetchable.** `normalizeSubdir` returned `""` for both "the source
+  root" and "this path escapes the tree", and `parseMarketplace` treated any
+  empty subdir as unresolvable — so a single-plugin marketplace that roots its
+  entry at the repo (`coreyhaines31/marketingskills`) loaded 0 plugins and
+  skipped its only one. `normalizeSubdir` now returns `(sub, ok)`: root is
+  `("", true)`, an escape is `("", false)`. `origin.go` keeps rejecting a `#`
+  fragment that resolves to root — a fragment must name a subdirectory.
+- `[RESOLVED 2026-08]` **`skills/` and `commands/` are walked recursively.**
+  The scan was one level deep, so a repo that groups components by category
+  (`skills/engineering/tdd/SKILL.md` — mattpocock/skills does this for all 35)
+  resolved its plugin with zero installable components. A component is named by
+  its leaf directory/file, not its path: that is the name its author documents
+  and every agent displays. Descent stops at a directory holding `SKILL.md`, so
+  a skill's own bundled files are not mistaken for skills. Because leaf names
+  are not unique across a tree and skills+commands share one flat install
+  namespace (§9.4), a duplicate name is a hard error from `Load` — the
+  alternative is one component silently overwriting another in the user's
+  agent. Note this aborts the whole source, unlike an unfetchable marketplace
+  entry, which is skipped.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.
@@ -176,18 +211,17 @@ corrupts a real user config. Write its tests first.
   §8) git / npm / archive.
 - **Subpath origins (equipr extension):** `<origin>#<subdir>` and forge
   `/tree/<ref>/<path>` URLs address one plugin inside a multi-package repo.
-  Parsed by `source.ParseOrigin` into `Base` (fetched) + `Subpath` (selected),
-  recorded as `Source.Subpath`, and folded into `Plugin.SourceDir` so install
-  resolves `LocalDir/SourceDir/Path` unchanged. The AP spec defines no
-  multi-plugin index — it roots a plugin at a directory and leaves discovery to
-  clients — so this is addressing only: nothing is required of the repository.
+  `source.ParseOrigin` splits into `Base` (fetched) + `Subpath` (selected),
+  recorded as `Source.Subpath` and folded into `Plugin.SourceDir` so install
+  resolves `LocalDir/SourceDir/Path` unchanged. Addressing only — the AP spec
+  roots a plugin at a directory and leaves discovery to clients, so nothing is
+  required of the repo.
 - **Version cascade (§7):** plugin.json → marketplace entry → git SHA → archive
   digest → `unknown`. Non-semver compare failures = "differ, can't rank", not an
   error (`version.Compare` returns `Incomparable`).
 - **Fetch (§8):** git clone/pull, `npm pack`, archive download (512 MiB cap).
 - **§9.4:** commands normalize to `<name>/SKILL.md` everywhere.
-- **§10.2:** COPY for claude-code/codex, SYMLINK for opencode/pi (individual
-  components only). `--mechanism` is an explicit override.
+- **§10.2:** COPY for claude-code/codex, SYMLINK for opencode/pi — see constraint 5.
 - **§10.3:** local-modification check via content hash; `--on-conflict` across
   install + update.
 - **§11:** update does 6 steps, auto re-applies to every recorded install.

@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/maquina-app/equipr/internal/fetchr"
 	"github.com/maquina-app/equipr/internal/model"
@@ -59,6 +60,7 @@ func runAdd(cmd *cobra.Command, origin string) error {
 		return err
 	}
 	src.Digest = source.TreeDigest(source.EffectiveRoot(dest, o.Subpath))
+	src.AddedAt = time.Now()
 
 	// sources.json is shared with update/remove, which mutate it under the
 	// equipr lock; take the same lock here so a concurrent run cannot clobber
@@ -93,9 +95,14 @@ func runAdd(cmd *cobra.Command, origin string) error {
 }
 
 // upsertSource replaces an existing source with the same ID, or appends.
+// Re-adding a source is a refresh, not a new registration, so the original
+// AddedAt is carried forward rather than reset to now.
 func upsertSource(list []*model.Source, add *model.Source) []*model.Source {
 	for i, s := range list {
 		if s.ID == add.ID {
+			if !s.AddedAt.IsZero() {
+				add.AddedAt = s.AddedAt
+			}
 			list[i] = add
 			return list
 		}

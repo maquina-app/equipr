@@ -20,7 +20,7 @@ func newUpdateCmd() *cobra.Command {
 	opts := &updateOptions{}
 	cmd := &cobra.Command{
 		Use:   "update",
-		Short: "Re-fetch sources and re-apply every recorded install (spec §11)",
+		Short: "Re-fetch sources and re-apply every recorded install",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runUpdate(cmd, opts)

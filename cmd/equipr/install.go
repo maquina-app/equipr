@@ -66,10 +66,21 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return fmt.Errorf("plugin source dir %s unavailable (run `equipr add %s` to fetch): %w", srcDir, src.Origin, err)
 	}
 
-	// Resolve target agents.
-	detected := agent.Detect(home)
-	if len(detected) == 0 {
-		return errEnv("no agents detected under %s (create one of %s)", home, strings.Join(agentIDs(agent.All()), ", "))
+	// Checked before the agent/component prompts so a plugin that genuinely
+	// ships nothing installable fails immediately, and so the later
+	// "nothing to install" case can only mean the user selected nothing.
+	available := allComponents(plugin)
+	if len(available) == 0 {
+		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
+	}
+
+	// Resolve target agents. An agent counts as present when it is configured
+	// under $HOME or its binary is on $PATH — a freshly installed agent has no
+	// config dir until its first run.
+	present := agent.Present(home)
+	if len(present) == 0 {
+		return errEnv("no agents installed or configured under %s (looked for %s on $PATH and their config dirs)",
+			home, strings.Join(agentIDs(agent.All()), ", "))
 	}
 	var targets []*agent.Agent
 	if len(opts.agents) > 0 {
@@ -78,13 +89,13 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 			return err
 		}
 		if len(targets) == 0 {
-			return errEnv("none of the requested agents are detected under %s", home)
+			return errEnv("none of the requested agents are installed or configured under %s", home)
 		}
 	} else if yesFlag(cmd) {
-		// --yes: install into every detected agent without prompting.
-		targets = detected
+		// --yes: install into every present agent without prompting.
+		targets = agent.Agents(present)
 	} else {
-		targets, err = ui.SelectAgents(detected)
+		targets, err = ui.SelectAgents(present)
 		if err != nil {
 			return err
 		}
@@ -107,15 +118,17 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 	// Resolve components to install.
 	var components []model.Component
 	if compName == "" && yesFlag(cmd) {
-		components = allComponents(plugin)
+		components = available
 	} else {
 		components, err = resolveComponents(cmd, plugin, compName)
 		if err != nil {
 			return err
 		}
 	}
+	// The plugin has components (checked above), so an empty set here means the
+	// interactive picker came back with nothing selected.
 	if len(components) == 0 {
-		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
+		return fmt.Errorf("no components selected from plugin %q (nothing installed)", pid)
 	}
 
 	// --yes assumes yes for the conflict prompt: an explicit --on-conflict

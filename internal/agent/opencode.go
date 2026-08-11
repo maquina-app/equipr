@@ -9,5 +9,6 @@ var openCode = &Agent{
 	DisplayName: "OpenCode",
 	SkillsDir:   func(home string) string { return filepath.Join(home, ".config", "opencode", "skills") },
 	Mechanism:   MechanismSymlink,
+	Binary:      "opencode",
 	ConfigDir:   func(home string) string { return filepath.Join(home, ".config", "opencode") },
 }
