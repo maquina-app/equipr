@@ -181,6 +181,18 @@ corrupts a real user config. Write its tests first.
   skipped its only one. `normalizeSubdir` now returns `(sub, ok)`: root is
   `("", true)`, an escape is `("", false)`. `origin.go` keeps rejecting a `#`
   fragment that resolves to root — a fragment must name a subdirectory.
+- `[RESOLVED 2026-08]` **`skills/` and `commands/` are walked recursively.**
+  The scan was one level deep, so a repo that groups components by category
+  (`skills/engineering/tdd/SKILL.md` — mattpocock/skills does this for all 35)
+  resolved its plugin with zero installable components. A component is named by
+  its leaf directory/file, not its path: that is the name its author documents
+  and every agent displays. Descent stops at a directory holding `SKILL.md`, so
+  a skill's own bundled files are not mistaken for skills. Because leaf names
+  are not unique across a tree and skills+commands share one flat install
+  namespace (§9.4), a duplicate name is a hard error from `Load` — the
+  alternative is one component silently overwriting another in the user's
+  agent. Note this aborts the whole source, unlike an unfetchable marketplace
+  entry, which is skipped.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.
