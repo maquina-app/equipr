@@ -29,7 +29,15 @@
   CI uses `go-version: stable`.
 - **Never test installs against the real `$HOME`.** Tests set `HOME`/`XDG_*` to
   a temp dir; manual checks use `./sandbox/{home,config,state,cache}`.
-- e2e marketplaces: `coreyhaines31/marketingskills`, `maquina-app/rails-claude-code`.
+- e2e marketplaces: `coreyhaines31/marketingskills` (single plugin at `"./"`),
+  `maquina-app/rails-claude-code` (10 plugins), `mattpocock/skills` (35 skills
+  nested under `skills/<category>/`). Between them they cover every layout that
+  has broken discovery so far.
+- **equipr is documented outside this repo**, at
+  <https://maquina.app/documentation/tools/equipr/> — source lives in the
+  separate `maquina_site` repo (`src/documentation/tools/equipr/index.md`). It
+  pins a version and quotes captured output, so any change to commands, flags,
+  plain-text output, or JSON leaves it stale. Say so when you make one.
 
 ## Non-obvious stack choices (do not substitute without asking)
 
@@ -64,6 +72,11 @@ corrupts a real user config. Write its tests first.
 - Real temp dirs over filesystem mocks.
 - No network in unit tests. Local git fixtures, or gate behind a build tag.
 - Every fixed bug gets a regression test that fails against the old code.
+- **Test the composed thing, not the helper it calls.** A passing test of an
+  options helper said nothing about whether the built `huh` field still
+  rendered them checked. Render it instead: `m.Init(); m.View()` returns the
+  prompt as a string, checkmarks included, with no TTY — the only way to
+  observe huh's selection state from outside the package.
 
 ## Gotchas / traps log
 
@@ -193,6 +206,27 @@ corrupts a real user config. Write its tests first.
   alternative is one component silently overwriting another in the user's
   agent. Note this aborts the whole source, unlike an unfetchable marketplace
   entry, which is skipped.
+- `[RESOLVED 2026-08]` **Tables go through `text/tabwriter`, never `%-Ns`.**
+  `list` and `status` both padded to guessed widths, so any value wider than
+  its slot shoved every column right of it out of alignment — and real plugin
+  names are routinely wider than the guess.
+- `[RESOLVED 2026-08]` **`DetectOrigin` sends any existing path it does not
+  recognise to git** (`os.Stat` succeeding is the whole test), so an ordinary
+  directory — or a plain *file* — used to fail with a raw
+  `git clone: repository does not exist`. `source.CheckLocalOrigin` now names
+  the real problem before anything is fetched. Remote origins are untouched:
+  the check returns nil for anything containing `://` or starting `git@`.
+- `[RESOLVED 2026-08]` **Only agents on `$PATH` are pre-checked** in the install
+  picker; a config-only agent is listed but unchecked, because a config dir
+  outlives an uninstalled agent. Guard that must not be removed: when *nothing*
+  is on `$PATH`, pre-check everything — a picker with no checked rows makes
+  enter a silent no-op, which is the bug pre-checking exists to prevent.
+- `[RESOLVED 2026-08]` **Garbled terminal output is the terminal, not equipr.**
+  Output drifting right until it wraps, so two rows share a line, is `ONLCR`
+  left off — a `\n` that moves down without returning to column 0, typically
+  after an interrupted `huh` prompt. Confirm by redirecting to a file
+  (`equipr list -c > /tmp/out.txt`); if the file is clean, `stty sane` fixes
+  the terminal. Cost real time chasing it as a `tabwriter` bug once.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.
