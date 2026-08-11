@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/charmbracelet/huh"
@@ -25,6 +26,28 @@ func TestAllSelectedPreChecksEveryOption(t *testing.T) {
 		}
 		if opts[i] == huh.NewOption(label, label) {
 			t.Errorf("option %d (%q) is still unselected by default", i, label)
+		}
+	}
+}
+
+// The helper test above covers allSelected in isolation; this covers the
+// composed field. huh's Value/Accessor re-derives selection from the bound
+// slice, which is empty here, so a builder chain that lost the pre-checking
+// would still compile and still render — just with nothing checked, and enter
+// would install nothing.
+func TestMultiSelectRendersEveryOptionChecked(t *testing.T) {
+	labels := []string{"claude-code (configured, on PATH)", "codex (configured)", "pi (on PATH)"}
+	var picked []string
+	m := multiSelect("Install into which agents?", "space toggles", labels, &picked)
+	m.Init()
+
+	view := m.View()
+	if got := strings.Count(view, "✓"); got != len(labels) {
+		t.Errorf("%d option(s) rendered as checked, want %d:\n%s", got, len(labels), view)
+	}
+	for _, label := range labels {
+		if !strings.Contains(view, label) {
+			t.Errorf("option %q missing from the prompt:\n%s", label, view)
 		}
 	}
 }

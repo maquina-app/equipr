@@ -1,6 +1,9 @@
 package main
 
 import (
+	"fmt"
+	"text/tabwriter"
+
 	"github.com/maquina-app/equipr/internal/install"
 	"github.com/spf13/cobra"
 )
@@ -35,10 +38,15 @@ func runStatus(cmd *cobra.Command) error {
 		return nil
 	}
 
-	outf(cmd, "%-10s %-22s %-14s %-7s %-5s %s\n", "STATE", "COMPONENT", "SOURCE/PLUGIN", "AGENT", "MECH", "TARGET")
-	outf(cmd, "------------------------------------------------------------\n")
+	// Columns are sized from the rows, not guessed: the widths were fixed, so a
+	// component or source name wider than its slot shoved every column right of
+	// it out of alignment — and every real plugin name is wider than the guess.
+	// The old fixed-width rule under the header is gone with them; it never
+	// matched the table it underlined.
+	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "STATE\tCOMPONENT\tSOURCE/PLUGIN\tAGENT\tMECH\tTARGET")
 	for _, e := range entries {
-		outf(cmd, "%-10s %-22s %-14s %-7s %-5s %s\n",
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
 			e.State,
 			e.Component+"("+componentShort(string(e.ComponentType))+")",
 			e.SourceID+"/"+e.Plugin,
@@ -47,7 +55,7 @@ func runStatus(cmd *cobra.Command) error {
 			e.Target,
 		)
 	}
-	return nil
+	return w.Flush()
 }
 
 func componentShort(t string) string {
