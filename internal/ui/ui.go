@@ -24,12 +24,9 @@ func SelectAgents(present []agent.Presence) ([]*agent.Agent, error) {
 	}
 
 	var picked []string
-	err := huh.NewMultiSelect[string]().
-		Title("Install into which agents?").
-		Description("Installed or configured agents only; space toggles, enter confirms").
-		Options(allSelected(labels)...).
-		Value(&picked).
-		Run()
+	err := multiSelect("Install into which agents?",
+		"Installed or configured agents only; space toggles, enter confirms",
+		labels, &picked).Run()
 	if err != nil {
 		return nil, err
 	}
@@ -38,6 +35,18 @@ func SelectAgents(present []agent.Presence) ([]*agent.Agent, error) {
 		out = append(out, byLabel[label])
 	}
 	return out, nil
+}
+
+// multiSelect builds the prompt both pickers use, with every option
+// pre-checked. Kept as one constructor so the composition is testable: the
+// pre-checking is easy to lose in the builder chain, and losing it silently
+// turns enter into "install nothing".
+func multiSelect(title, description string, labels []string, picked *[]string) *huh.MultiSelect[string] {
+	return huh.NewMultiSelect[string]().
+		Title(title).
+		Description(description).
+		Options(allSelected(labels)...).
+		Value(picked)
 }
 
 // allSelected builds multi-select options with every entry pre-checked. huh
@@ -80,12 +89,9 @@ func SelectComponents(plugin *model.Plugin) ([]model.Component, error) {
 		labels = append(labels, o.label)
 	}
 	var picked []string
-	err := huh.NewMultiSelect[string]().
-		Title("Select components to install").
-		Description("All are selected; space toggles, enter confirms").
-		Options(allSelected(labels)...).
-		Value(&picked).
-		Run()
+	err := multiSelect("Select components to install",
+		"All are selected; space toggles, enter confirms",
+		labels, &picked).Run()
 	if err != nil {
 		return nil, err
 	}
