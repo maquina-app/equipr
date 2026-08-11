@@ -227,6 +227,14 @@ corrupts a real user config. Write its tests first.
   after an interrupted `huh` prompt. Confirm by redirecting to a file
   (`equipr list -c > /tmp/out.txt`); if the file is clean, `stty sane` fixes
   the terminal. Cost real time chasing it as a `tabwriter` bug once.
+- `[DECIDED 2026-08]` **`npm pack` runs `prepack`/`prepare`/`postpack`, and
+  that is intentional — do not add `--ignore-scripts`.** Verified: those three
+  run when packing a local dir (a `package.json` dir with no `.git` classifies
+  as npm), while `preinstall`/`install`/`postinstall` never run because nothing
+  is installed. It looks like a supply-chain hole and reads like an easy
+  hardening win; Mario's call is that some skills legitimately need install
+  scripts and that is not equipr's concern. Reversing this needs his say-so,
+  not a security argument.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.
