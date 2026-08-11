@@ -42,7 +42,7 @@ go build -o equipr ./cmd/equipr
 
 ```
 equipr add <origin>                       add a source (marketplace, AP repo, npm, or archive)
-equipr list [source-id]                   list sources, or a source's plugins
+equipr list [source-id|source-id/plugin]  list sources and their plugins
 equipr show <source-id>[/plugin]          show source or plugin details
 equipr install <source>/<plugin>[:<comp>] install into detected agents
 equipr update                             re-fetch sources + re-apply installs
@@ -72,9 +72,16 @@ equipr add npm:@scope/plugin@1.2.3
 # an archive URL (zip / tar.gz / tgz, extracted from its single top-level dir)
 equipr add https://example.com/releases/plugin-1.0.0.zip
 
-equipr list                 # tab-separated sources
-equipr list rails-claude-code   # plugins in a source
-equipr show rails-claude-code/my-plugin
+# every source, with the plugins inside it and what each holds
+equipr list
+
+# one source; --components expands each plugin to its skill/command names
+equipr list rails-claude-code
+equipr list rails-claude-code --components
+
+# one plugin (list accepts the plugin form and prints what `show` prints)
+equipr list rails-claude-code/spec-driven-development
+equipr show rails-claude-code/spec-driven-development
 ```
 
 Origin detection: an explicit `npm:` prefix is npm; a URL ending
