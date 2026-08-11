@@ -10,12 +10,6 @@
 | `opencode` | `~/.config/opencode/` or `opencode` on `$PATH` | symlink (individual components) |
 | `pi` | `~/.pi/agent/` or `pi` on `$PATH` | symlink (individual components) |
 
-`skills/` and `commands/` are scanned recursively, so a plugin may group them in
-category directories (`skills/engineering/tdd/SKILL.md`). Each component is named
-by its own directory or file — `tdd`, not `engineering-tdd`. Since that name is
-what it installs as, two components resolving to the same name are reported as an
-error rather than one overwriting the other.
-
 An agent is offered as an install target when **either** signal is present: a
 newly installed agent has no config dir until its first run, and a config dir
 outlives an uninstalled agent. The interactive picker pre-selects every agent it
@@ -54,11 +48,11 @@ equipr status                             report every recorded install
 
 ## Usage examples
 
-Add a source and inspect it:
+Add a source — the origin form is detected for you:
 
 ```sh
 # a marketplace repo (git)
-equipr add https://github.com/maquina-app/rails-claude-code
+equipr add https://github.com/coreyhaines31/marketingskills
 
 # an Agent Plugins repo (git) — local path or URL
 equipr add ./path/to/ap-repo
@@ -71,17 +65,94 @@ equipr add npm:@scope/plugin@1.2.3
 
 # an archive URL (zip / tar.gz / tgz, extracted from its single top-level dir)
 equipr add https://example.com/releases/plugin-1.0.0.zip
+```
 
-# every source, with the plugins inside it and what each holds
-equipr list
+### A walkthrough
 
-# one source; --components expands each plugin to its skill/command names
-equipr list rails-claude-code
-equipr list rails-claude-code --components
+Add a marketplace — here `coreyhaines31/marketingskills`, a single-plugin one:
 
-# one plugin (list accepts the plugin form and prints what `show` prints)
-equipr list rails-claude-code/spec-driven-development
-equipr show rails-claude-code/spec-driven-development
+```console
+$ equipr add https://github.com/coreyhaines31/marketingskills
+Fetching https://github.com/coreyhaines31/marketingskills
+Added marketingskills (marketplace, fetched via git) with 1 plugin(s)
+  - marketing-skills 2.10.0
+```
+
+`list` shows every source with the plugins inside it and what each one holds, so
+you can tell whether a source is worth opening without a second command:
+
+```console
+$ equipr list
+marketingskills     marketplace
+  marketing-skills  2.10.0  49 skills
+```
+
+`--components` (`-c`) expands each plugin to its component names — these are the
+names you pass to `install`:
+
+```console
+$ equipr list marketingskills --components
+marketingskills (marketplace)
+  marketing-skills  2.10.0  49 skills
+    skill           ab-testing
+    skill           ad-creative
+    skill           ads
+    skill           ai-seo
+    ...
+```
+
+`list` also accepts the `<source>/<plugin>` form, which prints what `show`
+prints — a plugin's description, author, and every component it ships:
+
+```console
+$ equipr list marketingskills/marketing-skills
+Plugin: marketing-skills
+  Version:    2.10.0
+  Description: Marketing skills for AI agents — conversion optimization, ...
+  Author:     Corey Haines
+  Skills (49):
+    - ab-testing
+    - ad-creative
+    ...
+```
+
+Install one skill. With no `--yes`, equipr prompts for the agents to install
+into. Every agent it found is pre-checked, labelled with the evidence that put
+it on the list — space toggles, enter confirms:
+
+```console
+$ equipr install marketingskills/marketing-skills:seo-audit
+  Install into which agents?
+  Installed or configured agents only; space toggles, enter confirms
+  > ✓ claude-code (configured, on PATH)
+    ✓ codex (configured)
+    ✓ opencode (configured, on PATH)
+    ✓ pi (configured, on PATH)
+
+Installed 1 component(s) into 4 agent(s):
+  [claude-code] seo-audit (copy -> ~/.claude/skills/seo-audit)
+  [codex] seo-audit (copy -> ~/.codex/skills/seo-audit)
+  [opencode] seo-audit (symlink -> ~/.config/opencode/skills/seo-audit)
+  [pi] seo-audit (symlink -> ~/.pi/agent/skills/seo-audit)
+```
+
+`configured` means the agent's config directory exists; `on PATH` means its
+binary is installed. Either is enough to be offered — a freshly installed agent
+has no config directory until its first run — so check the labels if an entry
+surprises you.
+
+`status` reports every recorded install, and `doctor` checks their health:
+
+```console
+$ equipr status
+STATE  COMPONENT     SOURCE/PLUGIN                     AGENT        MECH     TARGET
+ok     seo-audit(s)  marketingskills/marketing-skills  claude-code  copy     ~/.claude/skills/seo-audit
+ok     seo-audit(s)  marketingskills/marketing-skills  codex        copy     ~/.codex/skills/seo-audit
+ok     seo-audit(s)  marketingskills/marketing-skills  opencode     symlink  ~/.config/opencode/skills/seo-audit
+ok     seo-audit(s)  marketingskills/marketing-skills  pi           symlink  ~/.pi/agent/skills/seo-audit
+
+$ equipr doctor
+No issues found.
 ```
 
 Origin detection: an explicit `npm:` prefix is npm; a URL ending
@@ -126,32 +197,40 @@ Within each plugin, equipr discovers:
 
 | Component | Discovered at | Installed as |
 |---|---|---|
-| skills | `skills/<name>/SKILL.md` (immediate children only, no recursion) | `<agent skills dir>/<name>/` |
-| commands | `commands/<name>.md` | `<agent skills dir>/<name>/SKILL.md` |
+| skills | any directory under `skills/` holding a `SKILL.md` | `<agent skills dir>/<name>/` |
+| commands | any `.md` file under `commands/` | `<agent skills dir>/<name>/SKILL.md` |
 | MCP servers | `mcp.json` at the plugin root (`{"mcpServers": {...}}`) | a single key merged into the agent's own MCP config |
 
-Commands are normalized to `<name>/SKILL.md` for every agent, so a plugin's flat
+Both trees are walked, so a plugin may group its components in category
+directories (`skills/engineering/tdd/SKILL.md`). `<name>` is the component's own
+directory or file — `tdd`, not `engineering-tdd` — and the walk stops descending
+at a directory holding a `SKILL.md`, so a skill's own bundled files are not
+mistaken for skills. Since that name is what it installs as, two components
+resolving to the same name are reported as an error rather than one overwriting
+the other.
+
+Commands are normalized to `<name>/SKILL.md` for every agent, so a plugin's
 command files and its skills land in the same place and are discovered the same
 way.
 
-Install into all detected agents:
+Install into the agents you pick:
 
 ```sh
-# interactive: pick agents and components
-equipr install rails-claude-code/my-plugin
+# interactive: pick agents and components, both pre-checked
+equipr install marketingskills/marketing-skills
 
-# non-interactive: all detected agents, all components, auto-accept conflicts
-equipr install rails-claude-code/my-plugin --yes
+# non-interactive: every present agent, every component, auto-accept conflicts
+equipr install marketingskills/marketing-skills --yes
 
 # a single component into one agent (":name" and "-c name" are equivalent)
-equipr install rails-claude-code/my-plugin:my-skill -a claude-code
-equipr install rails-claude-code/my-plugin -c my-skill -a claude-code
+equipr install marketingskills/marketing-skills:seo-audit -a claude-code
+equipr install marketingskills/marketing-skills -c seo-audit -a claude-code
 
 # repeat -a to target several agents
-equipr install rails-claude-code/my-plugin -a claude-code -a pi
+equipr install marketingskills/marketing-skills:seo-audit -a claude-code -a pi
 
 # override the fixed per-agent mechanism (copy/symlink)
-equipr install rails-claude-code/my-plugin --mechanism symlink
+equipr install marketingskills/marketing-skills --mechanism symlink
 ```
 
 Propagate updates from the source:
@@ -166,10 +245,10 @@ equipr update --on-conflict=fail    # abort on the first local modification
 Remove and clean up:
 
 ```sh
-equipr remove my-source             # drop the source; records become orphaned
-equipr doctor                       # flag orphaned records / broken symlinks
-equipr uninstall my-source/my-plugin  # remove files + records (works post-remove)
-equipr remove my-source --purge     # drop source + records + files + cache
+equipr remove marketingskills          # drop the source; records become orphaned
+equipr doctor                          # flag orphaned records / broken symlinks
+equipr uninstall marketingskills/marketing-skills  # remove files + records (works post-remove)
+equipr remove marketingskills --purge  # drop source + records + files + cache
 ```
 
 Health and status:
@@ -196,7 +275,7 @@ Every command accepts `--json` for machine-readable output — `list`, `show`,
 
 ```sh
 equipr list --json
-equipr show rails-claude-code/my-plugin --json
+equipr show marketingskills/marketing-skills --json
 equipr status --json
 equipr update --json
 # add/install/uninstall/remove also accept --json
