@@ -9,5 +9,6 @@ var codex = &Agent{
 	DisplayName: "Codex CLI",
 	SkillsDir:   func(home string) string { return filepath.Join(home, ".codex", "skills") },
 	Mechanism:   MechanismCopy,
+	Binary:      "codex",
 	ConfigDir:   func(home string) string { return filepath.Join(home, ".codex") },
 }

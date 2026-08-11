@@ -6,6 +6,7 @@ package agent
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"sort"
 
@@ -46,6 +47,82 @@ type Agent struct {
 	Mechanism Mechanism
 	// ConfigDir returns the agent's config/home dir (used for detection).
 	ConfigDir func(home string) string
+	// Binary is the executable the agent installs on $PATH. Detection needs it
+	// alongside ConfigDir because neither signal alone is reliable: a freshly
+	// installed agent has no config dir until its first run, and a config dir
+	// outlives an uninstalled agent.
+	Binary string
+}
+
+// Presence records whether an agent is present under a given $HOME, and on
+// what evidence — so a prompt can show the user why an agent is offered.
+type Presence struct {
+	Agent *Agent
+	// ConfigDir is the agent's config dir when it exists, else "".
+	ConfigDir string
+	// BinaryPath is the resolved executable when it is on $PATH, else "".
+	BinaryPath string
+}
+
+// Present reports whether the agent counts as installed or configured.
+func (p Presence) Present() bool { return p.ConfigDir != "" || p.BinaryPath != "" }
+
+// Evidence describes the presence in one short phrase, for prompt labels.
+func (p Presence) Evidence() string {
+	switch {
+	case p.ConfigDir != "" && p.BinaryPath != "":
+		return "configured, on PATH"
+	case p.ConfigDir != "":
+		return "configured"
+	case p.BinaryPath != "":
+		return "on PATH"
+	}
+	return "not found"
+}
+
+// Presences reports every known agent's presence under home, sorted by ID.
+func Presences(home string) []Presence {
+	out := make([]Presence, 0, len(All()))
+	for _, a := range All() {
+		var p Presence
+		p.Agent = a
+		if dir := a.ConfigDir(home); dirExists(dir) {
+			p.ConfigDir = dir
+		}
+		if a.Binary != "" {
+			if path, err := exec.LookPath(a.Binary); err == nil {
+				p.BinaryPath = path
+			}
+		}
+		out = append(out, p)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Agent.ID < out[j].Agent.ID })
+	return out
+}
+
+// Present returns the presences of agents that are installed or configured.
+func Present(home string) []Presence {
+	var out []Presence
+	for _, p := range Presences(home) {
+		if p.Present() {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// Agents extracts the agents from a presence list, preserving order.
+func Agents(present []Presence) []*Agent {
+	out := make([]*Agent, 0, len(present))
+	for _, p := range present {
+		out = append(out, p.Agent)
+	}
+	return out
+}
+
+func dirExists(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }
 
 // All returns the four agents in a stable order.
@@ -63,19 +140,10 @@ func ByID(id ID) (*Agent, error) {
 	return nil, fmt.Errorf("unknown agent %q", id)
 }
 
-// Detect returns the agents whose config dir exists under the given $HOME.
-// Absent agents are skipped during install.
-func Detect(home string) []*Agent {
-	var out []*Agent
-	for _, a := range All() {
-		info, err := os.Stat(a.ConfigDir(home))
-		if err == nil && info.IsDir() {
-			out = append(out, a)
-		}
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
-	return out
-}
+// Detect returns the agents that are present under the given $HOME — either
+// configured (their config dir exists) or installed (their binary is on
+// $PATH). Absent agents are skipped during install.
+func Detect(home string) []*Agent { return Agents(Present(home)) }
 
 // DetectByIDs returns the agents in ids that are detected (present) under home.
 func DetectByIDs(home string, ids []ID) ([]*Agent, error) {

@@ -3,12 +3,17 @@
 `equipr` installs skills, commands, and MCP servers from **marketplaces** and
 **Agent Plugins (AP)** sources into your coding agents:
 
-| Agent | Install mechanism |
-|-------|-------------------|
-| `claude-code` | copy |
-| `codex` | copy |
-| `opencode` | symlink (individual components) |
-| `pi` | symlink (individual components) |
+| Agent | Detected by | Install mechanism |
+|-------|-------------|-------------------|
+| `claude-code` | `~/.claude/` or `claude` on `$PATH` | copy |
+| `codex` | `~/.codex/` or `codex` on `$PATH` | copy |
+| `opencode` | `~/.config/opencode/` or `opencode` on `$PATH` | symlink (individual components) |
+| `pi` | `~/.pi/agent/` or `pi` on `$PATH` | symlink (individual components) |
+
+An agent is offered as an install target when **either** signal is present: a
+newly installed agent has no config dir until its first run, and a config dir
+outlives an uninstalled agent. The interactive picker pre-selects every agent it
+found and labels each with the evidence (`configured`, `on PATH`, or both).
 
 It never registers as a native plugin and never touches a config key it doesn't
 own: every write into a shared agent config file (`~/.claude.json`,

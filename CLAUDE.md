@@ -166,6 +166,13 @@ corrupts a real user config. Write its tests first.
   `0001-01-01T00:00:00Z`. `add` stamps it; `upsertSource` (re-add) and
   `applyFresh` (update) carry the original forward instead of resetting it,
   backfilling legacy zero values.
+- `[RESOLVED 2026-08]` **Agent detection is config dir OR binary on `$PATH`**
+  (`agent.Presences`/`Present`); the prompt labels each option with which
+  signal fired. Consequence for tests: detection is no longer a pure function
+  of the fake `$HOME` — a host with `claude`/`opencode`/`pi` installed makes a
+  "no agents" `$HOME` detect three of them. Any test asserting absence must
+  point `$PATH` at an empty dir (`fakeEnvWithAgents(t, false)`,
+  `agent.emptyPath`), and must therefore not shell out to git/npm.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.

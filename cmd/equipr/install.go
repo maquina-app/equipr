@@ -74,10 +74,13 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
 	}
 
-	// Resolve target agents.
-	detected := agent.Detect(home)
-	if len(detected) == 0 {
-		return errEnv("no agents detected under %s (create one of %s)", home, strings.Join(agentIDs(agent.All()), ", "))
+	// Resolve target agents. An agent counts as present when it is configured
+	// under $HOME or its binary is on $PATH — a freshly installed agent has no
+	// config dir until its first run.
+	present := agent.Present(home)
+	if len(present) == 0 {
+		return errEnv("no agents installed or configured under %s (looked for %s on $PATH and their config dirs)",
+			home, strings.Join(agentIDs(agent.All()), ", "))
 	}
 	var targets []*agent.Agent
 	if len(opts.agents) > 0 {
@@ -86,13 +89,13 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 			return err
 		}
 		if len(targets) == 0 {
-			return errEnv("none of the requested agents are detected under %s", home)
+			return errEnv("none of the requested agents are installed or configured under %s", home)
 		}
 	} else if yesFlag(cmd) {
-		// --yes: install into every detected agent without prompting.
-		targets = detected
+		// --yes: install into every present agent without prompting.
+		targets = agent.Agents(present)
 	} else {
-		targets, err = ui.SelectAgents(detected)
+		targets, err = ui.SelectAgents(present)
 		if err != nil {
 			return err
 		}

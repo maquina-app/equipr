@@ -52,7 +52,16 @@ func byID(t *testing.T, id ID) *Agent {
 	return a
 }
 
+// emptyPath points $PATH at a directory with no executables, so detection sees
+// only the config dirs the test created — the host's real `claude`/`codex`/…
+// installs must not leak into the result.
+func emptyPath(t *testing.T) {
+	t.Helper()
+	t.Setenv("PATH", t.TempDir())
+}
+
 func TestDetect(t *testing.T) {
+	emptyPath(t)
 	home := makeHome(t, ".claude", ".pi/agent")
 	got := Detect(home)
 	ids := map[ID]bool{}
@@ -146,4 +155,85 @@ func TestInstallIdempotent(t *testing.T) {
 	if _, err := a.InstallSkill(home, plugin, comp); err != nil {
 		t.Fatalf("reinstall failed: %v", err)
 	}
+}
+
+// An agent installed but never run has no config dir yet; it must still be
+// offered, and the prompt must be able to say why it was.
+func TestPresenceFromBinaryOnly(t *testing.T) {
+	bin := t.TempDir()
+	exe := filepath.Join(bin, "codex")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	home := makeHome(t)
+
+	var got Presence
+	for _, p := range Presences(home) {
+		if p.Agent.ID == Codex {
+			got = p
+		}
+	}
+	if !got.Present() {
+		t.Fatalf("codex on $PATH should be present: %+v", got)
+	}
+	if got.ConfigDir != "" {
+		t.Errorf("ConfigDir = %q, want empty (no config dir was created)", got.ConfigDir)
+	}
+	if got.BinaryPath != exe {
+		t.Errorf("BinaryPath = %q, want %q", got.BinaryPath, exe)
+	}
+	if got.Evidence() != "on PATH" {
+		t.Errorf("Evidence() = %q, want \"on PATH\"", got.Evidence())
+	}
+	if ids := idsOf(Detect(home)); len(ids) != 1 || !ids[Codex] {
+		t.Errorf("Detect = %v, want codex alone", ids)
+	}
+}
+
+// The reverse signal: a config dir left behind by an agent that is not on
+// $PATH still counts, so removing a binary does not orphan its installs.
+func TestPresenceFromConfigOnly(t *testing.T) {
+	emptyPath(t)
+	home := makeHome(t, ".claude")
+
+	for _, p := range Presences(home) {
+		switch p.Agent.ID {
+		case ClaudeCode:
+			if !p.Present() || p.Evidence() != "configured" {
+				t.Errorf("claude-code = %+v, want present and configured", p)
+			}
+		default:
+			if p.Present() {
+				t.Errorf("%s should be absent: %+v", p.Agent.ID, p)
+			}
+			if p.Evidence() != "not found" {
+				t.Errorf("%s evidence = %q, want \"not found\"", p.Agent.ID, p.Evidence())
+			}
+		}
+	}
+}
+
+// Both signals together are reported as such.
+func TestPresenceEvidenceBothSignals(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	home := makeHome(t, ".claude")
+
+	for _, p := range Presences(home) {
+		if p.Agent.ID == ClaudeCode && p.Evidence() != "configured, on PATH" {
+			t.Errorf("evidence = %q, want \"configured, on PATH\"", p.Evidence())
+		}
+	}
+}
+
+func idsOf(agents []*Agent) map[ID]bool {
+	ids := map[ID]bool{}
+	for _, a := range agents {
+		ids[a.ID] = true
+	}
+	return ids
 }

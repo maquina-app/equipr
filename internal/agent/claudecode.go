@@ -9,5 +9,6 @@ var claudeCode = &Agent{
 	DisplayName: "Claude Code",
 	SkillsDir:   func(home string) string { return filepath.Join(home, ".claude", "skills") },
 	Mechanism:   MechanismCopy,
+	Binary:      "claude",
 	ConfigDir:   func(home string) string { return filepath.Join(home, ".claude") },
 }

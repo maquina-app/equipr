@@ -47,6 +47,12 @@ func fakeEnvWithAgents(t *testing.T, agents bool) string {
 				t.Fatal(err)
 			}
 		}
+	} else {
+		// Detection also looks for each agent's binary on $PATH, so a host that
+		// actually has claude/codex/opencode/pi installed would otherwise make
+		// this "no agents" $HOME detect three of them. Point $PATH at an empty
+		// dir; no test in this branch shells out.
+		t.Setenv("PATH", t.TempDir())
 	}
 	return base
 }

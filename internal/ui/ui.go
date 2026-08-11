@@ -3,38 +3,39 @@
 package ui
 
 import (
-	"sort"
+	"fmt"
 
 	"github.com/charmbracelet/huh"
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/model"
 )
 
-// SelectAgents prompts the user to pick which detected agents to install into.
-func SelectAgents(agents []*agent.Agent) ([]*agent.Agent, error) {
-	labels := make([]string, 0, len(agents))
-	for _, a := range agents {
-		labels = append(labels, string(a.ID))
+// SelectAgents prompts the user to pick which present agents to install into.
+// Each option is labelled with the evidence that put it on the list — whether
+// the agent is configured under $HOME, on $PATH, or both — so an unexpected
+// entry (or absentee) is explainable without a second command.
+func SelectAgents(present []agent.Presence) ([]*agent.Agent, error) {
+	labels := make([]string, 0, len(present))
+	byLabel := make(map[string]*agent.Agent, len(present))
+	for _, p := range present {
+		label := fmt.Sprintf("%s (%s)", p.Agent.ID, p.Evidence())
+		labels = append(labels, label)
+		byLabel[label] = p.Agent
 	}
-	sort.Strings(labels)
 
 	var picked []string
 	err := huh.NewMultiSelect[string]().
 		Title("Install into which agents?").
-		Description("Only detected agents are shown; space toggles, enter confirms").
+		Description("Installed or configured agents only; space toggles, enter confirms").
 		Options(allSelected(labels)...).
 		Value(&picked).
 		Run()
 	if err != nil {
 		return nil, err
 	}
-	byID := map[string]*agent.Agent{}
-	for _, a := range agents {
-		byID[string(a.ID)] = a
-	}
 	var out []*agent.Agent
-	for _, id := range picked {
-		out = append(out, byID[id])
+	for _, label := range picked {
+		out = append(out, byLabel[label])
 	}
 	return out, nil
 }

@@ -10,5 +10,6 @@ var pi = &Agent{
 	DisplayName: "Pi",
 	SkillsDir:   func(home string) string { return filepath.Join(home, ".pi", "agent", "skills") },
 	Mechanism:   MechanismSymlink,
+	Binary:      "pi",
 	ConfigDir:   func(home string) string { return filepath.Join(home, ".pi", "agent") },
 }
