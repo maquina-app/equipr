@@ -158,6 +158,18 @@ corrupts a real user config. Write its tests first.
   other is reported with the `#` form as the way forward, never silently
   resolved against the default branch's tree. The form is http(s)-only: on a
   local path, a directory named `tree` is a directory.
+- `[RESOLVED 2026-08]` **Both `huh` multi-selects defaulted to nothing
+  selected.** huh toggles with space and submits with enter, so `equipr install
+  <src>/<plugin>` followed by enter picked no components and installed nothing —
+  and the failure message claimed *the plugin* had no installable components.
+  Options are now pre-checked (`ui.allSelected`) with a "space toggles, enter
+  confirms" hint, the empty-plugin check moved ahead of every prompt, and
+  "nothing selected" has its own message.
+- `[RESOLVED 2026-08]` **`Source.AddedAt` was never stamped** — nothing in
+  non-test code set it, so every entry in `sources.json` serialized as
+  `0001-01-01T00:00:00Z`. `add` stamps it; `upsertSource` (re-add) and
+  `applyFresh` (update) carry the original forward instead of resetting it,
+  backfilling legacy zero values.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.

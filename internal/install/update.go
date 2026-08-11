@@ -28,6 +28,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
@@ -469,6 +470,15 @@ func refreshedSourcesChanged(cur []*model.Source, fresh map[string]*model.Source
 func applyFresh(cur []*model.Source, fresh map[string]*model.Source) {
 	for i, s := range cur {
 		if f, ok := fresh[s.ID]; ok {
+			// A reloaded source is parsed from the tree and carries no
+			// registration time; keep the one from the original add. Sources
+			// written before AddedAt was stamped are backfilled here so they
+			// stop serializing as the zero time.
+			if !s.AddedAt.IsZero() {
+				f.AddedAt = s.AddedAt
+			} else if f.AddedAt.IsZero() {
+				f.AddedAt = time.Now()
+			}
 			cur[i] = f
 		}
 	}

@@ -66,6 +66,14 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return fmt.Errorf("plugin source dir %s unavailable (run `equipr add %s` to fetch): %w", srcDir, src.Origin, err)
 	}
 
+	// Checked before the agent/component prompts so a plugin that genuinely
+	// ships nothing installable fails immediately, and so the later
+	// "nothing to install" case can only mean the user selected nothing.
+	available := allComponents(plugin)
+	if len(available) == 0 {
+		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
+	}
+
 	// Resolve target agents.
 	detected := agent.Detect(home)
 	if len(detected) == 0 {
@@ -107,15 +115,17 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 	// Resolve components to install.
 	var components []model.Component
 	if compName == "" && yesFlag(cmd) {
-		components = allComponents(plugin)
+		components = available
 	} else {
 		components, err = resolveComponents(cmd, plugin, compName)
 		if err != nil {
 			return err
 		}
 	}
+	// The plugin has components (checked above), so an empty set here means the
+	// interactive picker came back with nothing selected.
 	if len(components) == 0 {
-		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
+		return fmt.Errorf("no components selected from plugin %q (nothing installed)", pid)
 	}
 
 	// --yes assumes yes for the conflict prompt: an explicit --on-conflict

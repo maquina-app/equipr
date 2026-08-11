@@ -21,8 +21,8 @@ func SelectAgents(agents []*agent.Agent) ([]*agent.Agent, error) {
 	var picked []string
 	err := huh.NewMultiSelect[string]().
 		Title("Install into which agents?").
-		Description("Only detected agents are shown").
-		Options(huh.NewOptions(labels...)...).
+		Description("Only detected agents are shown; space toggles, enter confirms").
+		Options(allSelected(labels)...).
 		Value(&picked).
 		Run()
 	if err != nil {
@@ -37,6 +37,18 @@ func SelectAgents(agents []*agent.Agent) ([]*agent.Agent, error) {
 		out = append(out, byID[id])
 	}
 	return out, nil
+}
+
+// allSelected builds multi-select options with every entry pre-checked. huh
+// toggles an option with space and submits with enter, so an empty default
+// turns the common case — "install the thing I just named" — into a silent
+// no-op: the user presses enter, nothing is selected, and nothing installs.
+func allSelected(labels []string) []huh.Option[string] {
+	opts := huh.NewOptions(labels...)
+	for i := range opts {
+		opts[i] = opts[i].Selected(true)
+	}
+	return opts
 }
 
 // SelectComponents prompts the user to pick which components of a plugin to
@@ -69,7 +81,8 @@ func SelectComponents(plugin *model.Plugin) ([]model.Component, error) {
 	var picked []string
 	err := huh.NewMultiSelect[string]().
 		Title("Select components to install").
-		Options(huh.NewOptions(labels...)...).
+		Description("All are selected; space toggles, enter confirms").
+		Options(allSelected(labels)...).
 		Value(&picked).
 		Run()
 	if err != nil {
