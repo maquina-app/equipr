@@ -17,6 +17,7 @@ import (
 
 type installOptions struct {
 	scope      scopeOptions
+	exclude    excludeOptions
 	agents     []string
 	component  string
 	mechanism  string
@@ -40,6 +41,7 @@ func newInstallCmd() *cobra.Command {
 		"how to handle a locally-modified target: prompt|overwrite|skip|fail")
 	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	addScopeFlags(cmd, &opts.scope)
+	addExcludeFlags(cmd, &opts.exclude)
 	return cmd
 }
 
@@ -53,6 +55,10 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 	if scope.IsProject() && opts.mechanism == string(agent.MechanismSymlink) {
 		return fmt.Errorf("--mechanism symlink is not available with --scope project: " +
 			"the link would point outside the project into equipr's cache")
+	}
+	exclude, err := opts.exclude.resolve(cmd, scope)
+	if err != nil {
+		return err
 	}
 
 	sid, pid, compName := splitTargetComponent(target)
@@ -138,10 +144,18 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		SourceDir:       srcDir,
 		Policy:          policy,
 		ConfirmConflict: installConfirm(),
+		Guard:           trackedMCPGuard(cmd, scope, exclude, opts.exclude.allowTracked),
 	})
 	if err != nil {
 		return err
 	}
+	var excludeReport *gitExcludeReport
+	if exclude.write {
+		if excludeReport, err = syncExclude(scope, exclude.repo, res.All); err != nil {
+			return err
+		}
+	}
+	_ = excludeReport
 
 	if jsonFlag(cmd) {
 		return writeJSON(cmd, map[string]any{"installed": dedupeRecords(res.Records)})

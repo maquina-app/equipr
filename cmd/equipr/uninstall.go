@@ -3,6 +3,7 @@ package main
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/maquina-app/equipr/internal/gitexclude"
 	"github.com/maquina-app/equipr/internal/install"
 )
 
@@ -40,6 +41,21 @@ func runUninstall(cmd *cobra.Command, target string, so *scopeOptions) error {
 	})
 	if err != nil {
 		return err
+	}
+
+	// Shrink the root's exclude block to what is still installed. Only an
+	// existing block is touched: a root installed with --no-git-exclude stays
+	// out of info/exclude.
+	if scope.IsProject() {
+		repo, _ := gitexclude.Resolve(scope.Base)
+		if err := dropEmptyProjectMCP(scope, repo, res.Removed); err != nil {
+			return err
+		}
+		if repo != nil && repo.HasBlock() {
+			if _, err := syncExclude(scope, repo, res.Remaining); err != nil {
+				return err
+			}
+		}
 	}
 
 	if jsonFlag(cmd) {
