@@ -1,0 +1,63 @@
+{
+  "dry_run": false,
+  "changes": [
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "demo",
+      "agent": "claude-code",
+      "kind": "up-to-date",
+      "old_version": "1.0.0",
+      "new_version": "1.0.0"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "deploy",
+      "agent": "claude-code",
+      "kind": "up-to-date",
+      "old_version": "1.0.0",
+      "new_version": "1.0.0"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "golden-server",
+      "agent": "claude-code",
+      "kind": "applied",
+      "old_version": "1.0.0",
+      "new_version": "1.0.0"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "demo",
+      "agent": "opencode",
+      "kind": "up-to-date",
+      "old_version": "1.0.0",
+      "new_version": "1.0.0"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "deploy",
+      "agent": "opencode",
+      "kind": "up-to-date",
+      "old_version": "1.0.0",
+      "new_version": "1.0.0"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "golden-server",
+      "agent": "opencode",
+      "kind": "applied",
+      "old_version": "1.0.0",
+      "new_version": "1.0.0"
+    }
+  ],
+  "counts": {
+    "applied": 2,
+    "up-to-date": 4
+  }
+}

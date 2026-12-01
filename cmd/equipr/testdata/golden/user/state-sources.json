@@ -1,0 +1,44 @@
+[
+  {
+    "id": "golden-plugin",
+    "type": "plugin",
+    "origin": "$FIXTURE",
+    "kind": "git",
+    "digest": "d1fe597f022e139b163a6ac54372c787215f46573cd41e301c1c67278d74dba4",
+    "local_dir": "$HOME/cache/equipr/sources/golden-plugin",
+    "plugins": [
+      {
+        "source_id": "golden-plugin",
+        "name": "golden",
+        "version": "1.0.0",
+        "description": "Golden fixture",
+        "source_dir": ".",
+        "skills": [
+          {
+            "type": "skill",
+            "name": "demo",
+            "path": "skills/demo"
+          }
+        ],
+        "commands": [
+          {
+            "type": "command",
+            "name": "deploy",
+            "path": "commands/deploy.md"
+          }
+        ],
+        "mcp_servers": [
+          {
+            "name": "golden-server",
+            "command": "npx",
+            "args": [
+              "-y",
+              "@golden/server"
+            ]
+          }
+        ]
+      }
+    ],
+    "added_at": "<TIME>"
+  }
+]

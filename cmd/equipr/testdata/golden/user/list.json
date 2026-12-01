@@ -1,0 +1,27 @@
+{
+  "sources": [
+    {
+      "id": "golden-plugin",
+      "type": "plugin",
+      "kind": "git",
+      "origin": "$FIXTURE",
+      "plugin_count": 1,
+      "plugins": [
+        {
+          "name": "golden",
+          "version": "1.0.0",
+          "description": "Golden fixture",
+          "skills": [
+            "demo"
+          ],
+          "commands": [
+            "deploy"
+          ],
+          "mcp_servers": [
+            "golden-server"
+          ]
+        }
+      ]
+    }
+  ]
+}

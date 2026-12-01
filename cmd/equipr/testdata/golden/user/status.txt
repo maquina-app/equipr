@@ -1,0 +1,7 @@
+STATE  COMPONENT         SOURCE/PLUGIN         AGENT        MECH     TARGET
+ok     demo(s)           golden-plugin/golden  claude-code  copy     $HOME/.claude/skills/demo
+ok     deploy(c)         golden-plugin/golden  claude-code  copy     $HOME/.claude/skills/deploy/SKILL.md
+ok     golden-server(m)  golden-plugin/golden  claude-code  config   $HOME/.claude.json
+ok     demo(s)           golden-plugin/golden  opencode     symlink  $HOME/.config/opencode/skills/demo
+ok     deploy(c)         golden-plugin/golden  opencode     symlink  $HOME/.config/opencode/skills/deploy/SKILL.md
+ok     golden-server(m)  golden-plugin/golden  opencode     config   $HOME/.config/opencode/opencode.json

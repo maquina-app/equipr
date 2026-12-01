@@ -1,0 +1,7 @@
+Installed 3 component(s) into 2 agent(s):
+  [claude-code] demo (copy -> $HOME/.claude/skills/demo)
+  [claude-code] deploy (copy -> $HOME/.claude/skills/deploy/SKILL.md)
+  [claude-code] golden-server (config -> $HOME/.claude.json)
+  [opencode] demo (symlink -> $HOME/.config/opencode/skills/demo)
+  [opencode] deploy (symlink -> $HOME/.config/opencode/skills/deploy/SKILL.md)
+  [opencode] golden-server (config -> $HOME/.config/opencode/opencode.json)

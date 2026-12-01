@@ -1,0 +1,2 @@
+Added golden-plugin (plugin, fetched via git) with 1 plugin(s)
+  - golden 1.0.0

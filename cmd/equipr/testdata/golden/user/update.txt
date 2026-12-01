@@ -1,0 +1,4 @@
+Updated:
+  applied   golden-plugin/golden golden-server@claude-code (1.0.0 -> 1.0.0)
+  applied   golden-plugin/golden golden-server@opencode (1.0.0 -> 1.0.0)
+  4 up-to-date, 2 applied, 0 conflict, 0 skipped, 0 obsolete

@@ -1,0 +1,9 @@
+Plugin: golden
+  Version:    1.0.0
+  Description: Golden fixture
+  Skills (1):
+    - demo
+  Commands (1):
+    - deploy
+  MCP servers (1):
+    - golden-server
