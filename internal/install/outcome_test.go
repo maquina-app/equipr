@@ -91,6 +91,12 @@ func TestInstallOutcomes(t *testing.T) {
 	if second["a"] != OutcomeUnchanged || second["b"] != OutcomeUnchanged {
 		t.Errorf("second run: %v", second)
 	}
+	// Regression: overwriting a locally edited target was reported unchanged,
+	// because only the source hash was compared.
+	os.WriteFile(filepath.Join(home, ".claude", "skills", "a", "SKILL.md"), []byte("edited\n"), 0o644)
+	if third := run(); third["a"] != OutcomeOverwritten || third["b"] != OutcomeUnchanged {
+		t.Errorf("third run: %v", third)
+	}
 }
 
 // Project scope stores targets relative to the root and never symlinks, even

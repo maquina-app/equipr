@@ -196,7 +196,8 @@ func Run(p Params) (*Result, error) {
 	for _, pl := range plan {
 		a, c := pl.agent, pl.comp
 		// Conflict check: skip MCP (targeted single-key merge is idempotent).
-		if c.Type != model.ComponentMCP && conflictAtInstall(pl.prior, pl.target) {
+		conflicted := c.Type != model.ComponentMCP && conflictAtInstall(pl.prior, pl.target)
+		if conflicted {
 			overwrite, err := resolveInstallConflict(p, pl.prior,
 				fmt.Sprintf("%s/%s (%s) - %s", p.Plugin.Name, c.Name, a.ID, pl.target))
 			if err != nil {
@@ -265,10 +266,8 @@ func Run(p Params) (*Result, error) {
 			} else if pl.prior != nil {
 				result = OutcomeOverwritten
 			}
-		case pl.prior != nil && pl.prior.Hash == rec.Hash && pl.prior.Target == rec.Target && existed:
-			// It was ours, held this exact content, and was not modified (a
-			// modified target either went through the conflict policy above or
-			// would not have matched).
+		case !conflicted && pl.prior != nil && pl.prior.Hash == rec.Hash && pl.prior.Target == rec.Target && existed:
+			// It was ours, unmodified, and already held this exact content.
 			result = OutcomeUnchanged
 		case existed:
 			result = OutcomeOverwritten
