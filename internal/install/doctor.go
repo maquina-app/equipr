@@ -22,7 +22,9 @@ type DoctorIssue struct {
 
 // DoctorParams configures `equipr doctor`.
 type DoctorParams struct {
-	Home    string
+	Home string
+	// Scope selects the manifest to check; unset means the user scope.
+	Scope   agent.Scope
 	State   *state.Store
 	Sources *config.SourcesStore
 }
@@ -38,6 +40,10 @@ type DoctorParams struct {
 //
 // It is read-only: it never fetches, writes, or prompts.
 func Doctor(p DoctorParams) ([]DoctorIssue, error) {
+	scope := resolveScope(p.Home, p.Scope)
+	if scope.IsProject() {
+		return doctorProject(p, scope)
+	}
 	recs, err := p.State.Load()
 	if err != nil {
 		return nil, err

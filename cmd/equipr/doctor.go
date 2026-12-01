@@ -7,24 +7,31 @@ import (
 )
 
 func newDoctorCmd() *cobra.Command {
+	var so scopeOptions
 	cmd := &cobra.Command{
 		Use:   "doctor",
 		Short: "Check install health (broken symlinks, vanished config dirs, orphaned records, modified cache)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runDoctor(cmd)
+			return runDoctor(cmd, &so)
 		},
 	}
 	cmd.Flags().Bool("json", false, "output as JSON for scripting")
+	addScopeFlags(cmd, &so)
 	return cmd
 }
 
-func runDoctor(cmd *cobra.Command) error {
+func runDoctor(cmd *cobra.Command, so *scopeOptions) error {
 	a := newApp()
 	home := home()
+	scope, err := so.resolve(cmd, home)
+	if err != nil {
+		return err
+	}
 	issues, err := install.Doctor(install.DoctorParams{
 		Home:    home,
-		State:   a.installs,
+		Scope:   scope,
+		State:   a.storeFor(scope),
 		Sources: a.sources,
 	})
 	if err != nil {

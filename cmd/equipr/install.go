@@ -16,6 +16,7 @@ import (
 )
 
 type installOptions struct {
+	scope      scopeOptions
 	agents     []string
 	component  string
 	mechanism  string
@@ -38,14 +39,20 @@ func newInstallCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.onConflict, "on-conflict", "prompt",
 		"how to handle a locally-modified target: prompt|overwrite|skip|fail")
 	cmd.Flags().Bool("json", false, "output as JSON for scripting")
+	addScopeFlags(cmd, &opts.scope)
 	return cmd
 }
 
 func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 	a := newApp()
 	home := home()
-	if home == "" {
-		return fmt.Errorf("HOME is not set")
+	scope, err := opts.scope.resolve(cmd, home)
+	if err != nil {
+		return err
+	}
+	if scope.IsProject() && opts.mechanism == string(agent.MechanismSymlink) {
+		return fmt.Errorf("--mechanism symlink is not available with --scope project: " +
+			"the link would point outside the project into equipr's cache")
 	}
 
 	sid, pid, compName := splitTargetComponent(target)
@@ -74,36 +81,15 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return fmt.Errorf("plugin %q has no installable skill/command/mcp components", pid)
 	}
 
-	// Resolve target agents. An agent counts as present when it is configured
-	// under $HOME or its binary is on $PATH — a freshly installed agent has no
-	// config dir until its first run.
-	present := agent.Present(home)
-	if len(present) == 0 {
-		return errEnv("no agents installed or configured under %s (looked for %s on $PATH and their config dirs)",
-			home, strings.Join(agentIDs(agent.All()), ", "))
-	}
 	var targets []*agent.Agent
-	if len(opts.agents) > 0 {
-		targets, err = agent.DetectByIDs(home, toAgentIDs(opts.agents))
-		if err != nil {
-			return err
-		}
-		if len(targets) == 0 {
-			return errEnv("none of the requested agents are installed or configured under %s", home)
-		}
-	} else if yesFlag(cmd) {
-		// --yes: install into every present agent without prompting.
-		targets = agent.Agents(present)
+	if scope.IsProject() {
+		targets, err = projectAgents(cmd, opts)
 	} else {
-		targets, err = ui.SelectAgents(present)
-		if err != nil {
-			return err
-		}
-		if len(targets) == 0 {
-			return fmt.Errorf("no agents selected")
-		}
+		targets, err = userAgents(cmd, opts, home)
 	}
-
+	if err != nil {
+		return err
+	}
 	// Apply --mechanism override if given (spec §10.2: explicit override flag).
 	if opts.mechanism != "" {
 		m := agent.Mechanism(opts.mechanism)
@@ -143,7 +129,8 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 
 	res, err := install.Run(install.Params{
 		Home:            home,
-		State:           a.installs,
+		Scope:           scope,
+		State:           a.storeFor(scope),
 		Agents:          targets,
 		Components:      components,
 		SourceID:        src.ID,
@@ -158,6 +145,12 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 
 	if jsonFlag(cmd) {
 		return writeJSON(cmd, map[string]any{"installed": dedupeRecords(res.Records)})
+	}
+	// Skips go to stderr: stdout keeps exactly the 0.4.0 shape.
+	for _, o := range res.Outcomes {
+		if o.Result == install.OutcomeSkipped {
+			cmd.PrintErrf("Skipped [%s] %s: %s\n", o.Agent, o.Component.Name, o.Reason)
+		}
 	}
 
 	// Count what was placed, not what was requested: a skipped conflict means
@@ -176,6 +169,76 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		outf(cmd, "  [%s] %s (%s -> %s)\n", r.Agent, r.Component, r.Mechanism, r.Target)
 	}
 	return nil
+}
+
+// userAgents resolves target agents at user scope. An agent counts as present
+// when it is configured under $HOME or its binary is on $PATH — a freshly
+// installed agent has no config dir until its first run.
+func userAgents(cmd *cobra.Command, opts *installOptions, home string) ([]*agent.Agent, error) {
+	present := agent.Present(home)
+	if len(present) == 0 {
+		return nil, errEnv("no agents installed or configured under %s (looked for %s on $PATH and their config dirs)",
+			home, strings.Join(agentIDs(agent.All()), ", "))
+	}
+	var targets []*agent.Agent
+	var err error
+	if len(opts.agents) > 0 {
+		targets, err = agent.DetectByIDs(home, toAgentIDs(opts.agents))
+		if err != nil {
+			return nil, err
+		}
+		if len(targets) == 0 {
+			return nil, errEnv("none of the requested agents are installed or configured under %s", home)
+		}
+	} else if yesFlag(cmd) {
+		// --yes: install into every present agent without prompting.
+		targets = agent.Agents(present)
+	} else {
+		targets, err = ui.SelectAgents(present)
+		if err != nil {
+			return nil, err
+		}
+		if len(targets) == 0 {
+			return nil, fmt.Errorf("no agents selected")
+		}
+	}
+
+	return targets, nil
+}
+
+// projectAgents resolves target agents at project scope. Agents named with -a
+// are taken as given — the caller is explicit, and files in a directory do not
+// need the agent's binary. The picker offers only agents on $PATH, since a
+// project rarely has an agent config folder. A non-interactive caller never
+// gets an implicit choice: --yes requires -a.
+func projectAgents(cmd *cobra.Command, opts *installOptions) ([]*agent.Agent, error) {
+	if len(opts.agents) > 0 {
+		var out []*agent.Agent
+		for _, id := range toAgentIDs(opts.agents) {
+			a, err := agent.ByID(id)
+			if err != nil {
+				return nil, err
+			}
+			out = append(out, a)
+		}
+		return out, nil
+	}
+	if yesFlag(cmd) {
+		return nil, fmt.Errorf("--scope project with --yes needs at least one -a/--agent")
+	}
+	onPath := agent.OnPath()
+	if len(onPath) == 0 {
+		return nil, errEnv("no agents on $PATH (looked for %s); name one with -a",
+			strings.Join(agentIDs(agent.All()), ", "))
+	}
+	targets, err := ui.SelectAgents(onPath)
+	if err != nil {
+		return nil, err
+	}
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("no agents selected")
+	}
+	return targets, nil
 }
 
 // dedupeRecords collapses records for the same agent/component (install can

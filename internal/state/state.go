@@ -26,7 +26,11 @@ type InstallRecord struct {
 	Target        string              `json:"target"`
 	SourcePath    string              `json:"source_path"`
 	Hash          string              `json:"hash,omitempty"`
-	InstalledAt   time.Time           `json:"installed_at"`
+	// ResolvedSHA is the commit a pinned source was at when this component was
+	// installed from it. Empty for unpinned sources, which keeps their records
+	// byte-identical to 0.4.0.
+	ResolvedSHA string    `json:"resolved_sha,omitempty"`
+	InstalledAt time.Time `json:"installed_at"`
 }
 
 // Store reads and writes the install manifest under an exclusive lock.

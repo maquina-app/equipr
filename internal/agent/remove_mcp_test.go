@@ -109,11 +109,11 @@ x = 1
 			}
 
 			// install my-server on top of the unrelated content
-			if _, err := a.InstallMCP(home, model.MCPEntry{Name: "my-server", Command: "bun", Args: []string{"x", "srv"}}); err != nil {
+			if _, err := a.InstallMCP(User(home), model.MCPEntry{Name: "my-server", Command: "bun", Args: []string{"x", "srv"}}); err != nil {
 				t.Fatal(err)
 			}
 			// then remove it
-			if err := a.RemoveMCP(home, "my-server"); err != nil {
+			if err := a.RemoveMCP(User(home), "my-server"); err != nil {
 				t.Fatal(err)
 			}
 
@@ -135,7 +135,7 @@ func TestRemoveMCPAbsentIsNoop(t *testing.T) {
 	home := t.TempDir()
 
 	// no config file at all -> no-op, no error
-	if err := a.RemoveMCP(home, "ghost"); err != nil {
+	if err := a.RemoveMCP(User(home), "ghost"); err != nil {
 		t.Fatalf("missing file should be a no-op, got %v", err)
 	}
 
@@ -147,7 +147,7 @@ func TestRemoveMCPAbsentIsNoop(t *testing.T) {
 	if err := os.WriteFile(path, []byte("[model]\nprovider = \"openai\"\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := a.RemoveMCP(home, "ghost"); err != nil {
+	if err := a.RemoveMCP(User(home), "ghost"); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(path)

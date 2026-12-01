@@ -115,7 +115,7 @@ func TestInstallMCPGolden(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := byID(t, tc.id)
-			ins, err := a.InstallMCP(home, entry)
+			ins, err := a.InstallMCP(User(home), entry)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -140,7 +140,7 @@ func TestInstallMCPGolden(t *testing.T) {
 func TestInstallMCPNewFile(t *testing.T) {
 	a := byID(t, Codex)
 	home := t.TempDir()
-	ins, err := a.InstallMCP(home, model.MCPEntry{Name: "fresh", Command: "node", Args: []string{"s.js"}})
+	ins, err := a.InstallMCP(User(home), model.MCPEntry{Name: "fresh", Command: "node", Args: []string{"s.js"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestInstallMCPNewFile(t *testing.T) {
 func TestInstallMCPRemoteOpenCode(t *testing.T) {
 	a := byID(t, OpenCode)
 	home := t.TempDir()
-	if _, err := a.InstallMCP(home, model.MCPEntry{Name: "api", Type: "remote", URL: "http://x/mcp"}); err != nil {
+	if _, err := a.InstallMCP(User(home), model.MCPEntry{Name: "api", Type: "remote", URL: "http://x/mcp"}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := os.ReadFile(filepath.Join(home, ".config", "opencode", "opencode.json"))

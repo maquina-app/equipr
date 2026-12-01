@@ -36,6 +36,7 @@ type RemoveResult struct {
 // drops the registry entry and, when purge is set, the source's records,
 // installed targets, and cached clone.
 func RemoveSource(p RemoveParams) (*RemoveResult, error) {
+	scope := agent.User(p.Home)
 	lock, err := p.State.Lock()
 	if err != nil {
 		return nil, err
@@ -72,7 +73,7 @@ func RemoveSource(p RemoveParams) (*RemoveResult, error) {
 				keptRecs = append(keptRecs, r)
 				continue
 			}
-			if err := removeInstalled(p.Home, r); err != nil {
+			if err := removeInstalled(scope, r); err != nil {
 				return nil, fmt.Errorf("remove installed %s/%s@%s: %w", r.Plugin, r.Component, r.Agent, err)
 			}
 			res.DroppedRecords = append(res.DroppedRecords, r)
@@ -96,7 +97,10 @@ func RemoveSource(p RemoveParams) (*RemoveResult, error) {
 // UninstallParams configures `equipr uninstall`: removing an installed plugin
 // (or a single component) from the agents' files and the install manifest.
 type UninstallParams struct {
-	Home     string
+	Home string
+	// Scope selects the manifest and surfaces to uninstall from; unset means
+	// the user scope rooted at Home.
+	Scope    agent.Scope
 	State    *state.Store
 	SourceID string
 	Plugin   string
@@ -107,19 +111,22 @@ type UninstallParams struct {
 // UninstallResult reports what `equipr uninstall` removed.
 type UninstallResult struct {
 	Removed []*state.InstallRecord
+	// Remaining is the manifest left after the uninstall (absolute paths).
+	Remaining []*state.InstallRecord
 }
 
 // Uninstall removes the installed target(s) for a plugin (or one component) and
 // drops their records. It operates purely from the install manifest, so it
 // works even if the source was already removed. If nothing matches it errors.
 func Uninstall(p UninstallParams) (*UninstallResult, error) {
+	scope := resolveScope(p.Home, p.Scope)
 	lock, err := p.State.Lock()
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
 
-	recs, err := p.State.Load()
+	recs, err := loadRecords(p.State, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -130,7 +137,7 @@ func Uninstall(p UninstallParams) (*UninstallResult, error) {
 				kept = append(kept, r)
 				continue
 			}
-			if err := removeInstalled(p.Home, r); err != nil {
+			if err := removeInstalled(scope, r); err != nil {
 				return nil, fmt.Errorf("remove installed %s/%s@%s: %w", r.Plugin, r.Component, r.Agent, err)
 			}
 			removed = append(removed, r)
@@ -141,22 +148,22 @@ func Uninstall(p UninstallParams) (*UninstallResult, error) {
 	if len(removed) == 0 {
 		return nil, fmt.Errorf("%w: %s/%s is not installed", errcode.ErrNotFound, p.SourceID, p.Plugin)
 	}
-	if err := p.State.Save(kept); err != nil {
+	if err := saveRecords(p.State, scope, kept); err != nil {
 		return nil, err
 	}
-	return &UninstallResult{Removed: removed}, nil
+	return &UninstallResult{Removed: removed, Remaining: kept}, nil
 }
 
 // removeInstalled tears down one recorded install: an MCP server key is removed
 // from the agent's config via the surgical editor; a skill/command target
 // (file, dir, or symlink) is removed in place. A missing target is a no-op.
-func removeInstalled(home string, rec *state.InstallRecord) error {
+func removeInstalled(scope agent.Scope, rec *state.InstallRecord) error {
 	if rec.ComponentType == model.ComponentMCP {
 		a, err := agent.ByID(agent.ID(rec.Agent))
 		if err != nil {
 			return nil // unknown agent; nothing to remove from config
 		}
-		return a.RemoveMCP(home, rec.Component)
+		return a.RemoveMCP(scope, rec.Component)
 	}
 	if rec.Target == "" {
 		return nil

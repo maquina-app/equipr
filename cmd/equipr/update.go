@@ -12,6 +12,7 @@ import (
 )
 
 type updateOptions struct {
+	scope      scopeOptions
 	dryRun     bool
 	onConflict string
 }
@@ -30,14 +31,16 @@ func newUpdateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.onConflict, "on-conflict", "prompt",
 		"how to handle a locally-modified target: prompt|overwrite|skip|fail")
 	cmd.Flags().Bool("json", false, "output as JSON for scripting")
+	addScopeFlags(cmd, &opts.scope)
 	return cmd
 }
 
 func runUpdate(cmd *cobra.Command, opts *updateOptions) error {
 	a := newApp()
 	home := home()
-	if home == "" {
-		return fmt.Errorf("HOME is not set")
+	scope, err := opts.scope.resolve(cmd, home)
+	if err != nil {
+		return err
 	}
 
 	policy := install.ConflictPolicy(opts.onConflict)
@@ -56,7 +59,8 @@ func runUpdate(cmd *cobra.Command, opts *updateOptions) error {
 
 	res, err := install.Update(install.UpdateParams{
 		Home:            home,
-		State:           a.installs,
+		Scope:           scope,
+		State:           a.storeFor(scope),
 		Sources:         a.sources,
 		DryRun:          opts.dryRun,
 		Policy:          policy,

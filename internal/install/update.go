@@ -85,7 +85,10 @@ type Change struct {
 
 // UpdateParams configures an update run.
 type UpdateParams struct {
-	Home    string
+	Home string
+	// Scope selects which records are updated: the user manifest (unset or
+	// ScopeUser) or one project root's.
+	Scope   agent.Scope
 	State   *state.Store
 	Sources *config.SourcesStore
 	DryRun  bool
@@ -105,13 +108,14 @@ type UpdateResult struct {
 // lazy source re-fetch and detects changes/conflicts but writes nothing to
 // installs.json, sources.json, agent skills, or agent config files.
 func Update(p UpdateParams) (*UpdateResult, error) {
+	scope := resolveScope(p.Home, p.Scope)
 	lock, err := p.State.Lock()
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
 
-	recs, err := p.State.Load()
+	recs, err := loadRecords(p.State, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +212,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 				updated = append(updated, rec)
 				continue
 			}
-			inst, err := reapplyRecord(p.Home, rec, freshPlugin)
+			inst, err := reapplyRecord(scope, rec, freshPlugin)
 			if err != nil {
 				return nil, fmt.Errorf("re-apply MCP %s/%s@%s: %w", rec.Plugin, rec.Component, rec.Agent, err)
 			}
@@ -267,7 +271,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 			change.Kind = ChangeApplied
 		}
 
-		inst, err := reapplyRecord(p.Home, rec, nil)
+		inst, err := reapplyRecord(scope, rec, nil)
 		if err != nil {
 			return nil, fmt.Errorf("re-apply %s/%s@%s: %w", rec.Plugin, rec.Component, rec.Agent, err)
 		}
@@ -287,7 +291,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 				return nil, err
 			}
 		}
-		if err := p.State.Save(updated); err != nil {
+		if err := saveRecords(p.State, scope, updated); err != nil {
 			return nil, err
 		}
 	}
@@ -312,7 +316,7 @@ func resolveConflict(p UpdateParams, rec *state.InstallRecord) (bool, error) {
 // source content. freshPlugin is required for MCP components (to re-derive the
 // entry); it is ignored for skill/command which re-install straight from the
 // (already re-fetched) record.SourcePath.
-func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plugin) (*agent.Installed, error) {
+func reapplyRecord(scope agent.Scope, rec *state.InstallRecord, freshPlugin *model.Plugin) (*agent.Installed, error) {
 	a, err := agent.ByID(agent.ID(rec.Agent))
 	if err != nil {
 		return nil, err
@@ -327,10 +331,10 @@ func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plu
 	switch rec.ComponentType {
 	case model.ComponentSkill:
 		comp := model.Component{Type: rec.ComponentType, Name: rec.Component, Path: filepath.Base(rec.SourcePath)}
-		return ac.InstallSkill(home, filepath.Dir(rec.SourcePath), comp)
+		return ac.InstallSkill(scope, filepath.Dir(rec.SourcePath), comp)
 	case model.ComponentCommand:
 		comp := model.Component{Type: rec.ComponentType, Name: rec.Component, Path: filepath.Base(rec.SourcePath)}
-		return ac.InstallCommand(home, filepath.Dir(rec.SourcePath), comp)
+		return ac.InstallCommand(scope, filepath.Dir(rec.SourcePath), comp)
 	case model.ComponentMCP:
 		if freshPlugin == nil {
 			return nil, fmt.Errorf("no fresh plugin metadata for MCP re-apply")
@@ -339,7 +343,7 @@ func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plu
 		if !ok {
 			return nil, fmt.Errorf("MCP server %q no longer present in plugin %q", rec.Component, rec.Plugin)
 		}
-		return ac.InstallMCP(home, entry)
+		return ac.InstallMCP(scope, entry)
 	default:
 		return nil, fmt.Errorf("unknown component type %q", rec.ComponentType)
 	}

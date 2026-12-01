@@ -71,5 +71,8 @@ func exitCodeFor(err error) int {
 	if errors.Is(err, errcode.ErrConflict) {
 		return ExitConflict
 	}
+	if errors.Is(err, errcode.ErrEnv) {
+		return ExitEnv
+	}
 	return ExitError
 }

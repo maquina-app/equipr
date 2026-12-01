@@ -7,10 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
-
-	"github.com/maquina-app/equipr/internal/model"
 )
 
 // ID identifies a target agent.
@@ -43,6 +40,12 @@ type Agent struct {
 	DisplayName string
 	// SkillsDir returns the agent's global skills directory for a $HOME.
 	SkillsDir func(home string) string
+	// ProjectSkillsDir returns the agent's project-level skills directory under
+	// a project root, or is nil when no project layout is verified for it.
+	ProjectSkillsDir func(root string) string
+	// ProjectMCPPath returns the agent's project-level MCP config file under a
+	// project root, or is nil when none is verified.
+	ProjectMCPPath func(root string) string
 	// Mechanism is the fixed install mechanism for this agent.
 	Mechanism Mechanism
 	// ConfigDir returns the agent's config/home dir (used for detection).
@@ -165,17 +168,17 @@ func DetectByIDs(home string, ids []ID) ([]*Agent, error) {
 	return out, nil
 }
 
-// TargetPath returns where a component would be installed for this agent,
-// without creating anything. It is used for pre-install conflict checks.
-func (a *Agent) TargetPath(home string, comp model.Component) string {
-	skills := a.SkillsDir(home)
-	switch comp.Type {
-	case model.ComponentSkill:
-		return filepath.Join(skills, comp.Name)
-	case model.ComponentCommand:
-		return filepath.Join(skills, comp.Name, "SKILL.md")
-	case model.ComponentMCP:
-		return a.MCPConfigPath(home)
+// OnPath returns the presences of agents whose binary is on $PATH, with the
+// config-dir signal dropped. It is project-scope detection: a project directory
+// rarely holds an agent config folder, and a config dir under $HOME says
+// nothing about whether the agent will run in this project.
+func OnPath() []Presence {
+	var out []Presence
+	for _, p := range Presences("") {
+		if p.BinaryPath != "" {
+			p.ConfigDir = ""
+			out = append(out, p)
+		}
 	}
-	return ""
+	return out
 }

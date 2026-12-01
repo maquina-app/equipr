@@ -21,7 +21,7 @@ type Installed struct {
 }
 
 // InstallSkill places a skill component for the agent, returning the placement.
-func (a *Agent) InstallSkill(home string, srcDir string, comp model.Component) (*Installed, error) {
+func (a *Agent) InstallSkill(scope Scope, srcDir string, comp model.Component) (*Installed, error) {
 	source := filepath.Join(srcDir, comp.Path)
 	info, err := os.Stat(source)
 	if err != nil {
@@ -31,7 +31,10 @@ func (a *Agent) InstallSkill(home string, srcDir string, comp model.Component) (
 		return nil, fmt.Errorf("skill source %s is not a directory", source)
 	}
 
-	skillsDir := a.SkillsDir(home)
+	skillsDir, err := a.SkillsDirIn(scope)
+	if err != nil {
+		return nil, err
+	}
 	target := filepath.Join(skillsDir, comp.Name)
 	if err := removeTarget(target); err != nil {
 		return nil, err
@@ -65,13 +68,16 @@ func (a *Agent) InstallSkill(home string, srcDir string, comp model.Component) (
 
 // InstallCommand places a command component, normalizing it to
 // <name>/SKILL.md everywhere (spec §9.4).
-func (a *Agent) InstallCommand(home string, srcDir string, comp model.Component) (*Installed, error) {
+func (a *Agent) InstallCommand(scope Scope, srcDir string, comp model.Component) (*Installed, error) {
 	source := filepath.Join(srcDir, comp.Path)
 	if _, err := os.Stat(source); err != nil {
 		return nil, fmt.Errorf("command source %s: %w", source, err)
 	}
 
-	skillsDir := a.SkillsDir(home)
+	skillsDir, err := a.SkillsDirIn(scope)
+	if err != nil {
+		return nil, err
+	}
 	targetDir := filepath.Join(skillsDir, comp.Name)
 	target := filepath.Join(targetDir, "SKILL.md")
 	if err := removeTarget(targetDir); err != nil {
