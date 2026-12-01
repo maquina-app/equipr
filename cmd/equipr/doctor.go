@@ -3,6 +3,8 @@ package main
 import (
 	"github.com/spf13/cobra"
 
+	"github.com/maquina-app/equipr/internal/agent"
+	"github.com/maquina-app/equipr/internal/gitexclude"
 	"github.com/maquina-app/equipr/internal/install"
 )
 
@@ -33,6 +35,7 @@ func runDoctor(cmd *cobra.Command, so *scopeOptions) error {
 		Scope:   scope,
 		State:   a.storeFor(scope),
 		Sources: a.sources,
+		Repo:    projectRepo(scope),
 	})
 	if err != nil {
 		return err
@@ -57,4 +60,13 @@ func runDoctor(cmd *cobra.Command, so *scopeOptions) error {
 		return exitErr(ExitDoctor, nil)
 	}
 	return nil
+}
+
+// projectRepo is the git work tree holding a project root, or nil.
+func projectRepo(scope agent.Scope) *gitexclude.Repo {
+	if !scope.IsProject() {
+		return nil
+	}
+	repo, _ := gitexclude.Resolve(scope.Base)
+	return repo
 }

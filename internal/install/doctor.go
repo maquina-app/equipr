@@ -6,6 +6,7 @@ import (
 
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
+	"github.com/maquina-app/equipr/internal/gitexclude"
 	"github.com/maquina-app/equipr/internal/source"
 	"github.com/maquina-app/equipr/internal/state"
 )
@@ -27,6 +28,9 @@ type DoctorParams struct {
 	Scope   agent.Scope
 	State   *state.Store
 	Sources *config.SourcesStore
+	// Repo is the git work tree holding a project root, or nil (user scope, or
+	// a root outside git). It enables the not-excluded check.
+	Repo *gitexclude.Repo
 }
 
 // Doctor scans every recorded install for the three §13 failure classes:
