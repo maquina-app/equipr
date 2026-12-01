@@ -60,7 +60,7 @@ func runListAll(cmd *cobra.Command, sources []*model.Source) error {
 	}
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	for _, s := range sources {
-		fmt.Fprintf(w, "%s\t%s\n", s.ID, s.Type)
+		fmt.Fprintf(w, "%s\t%s\n", pinnedLabel(s), s.Type)
 		writePluginRows(w, cmd, s)
 	}
 	return w.Flush()
@@ -74,7 +74,7 @@ func runListSource(cmd *cobra.Command, sources []*model.Source, id string) error
 	if jsonFlag(cmd) {
 		return writeJSON(cmd, map[string]any{"source": summarizeSource(s)})
 	}
-	outf(cmd, "%s (%s)\n", s.ID, s.Type)
+	outf(cmd, "%s (%s)\n", pinnedLabel(s), s.Type)
 	w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0)
 	writePluginRows(w, cmd, s)
 	return w.Flush()
@@ -135,4 +135,12 @@ func componentLabel(t model.ComponentType) string {
 		return "mcp"
 	}
 	return string(t)
+}
+
+// pinnedLabel is a source's ID, followed by "@<ref>" when it is pinned.
+func pinnedLabel(s *model.Source) string {
+	if s.Ref == "" {
+		return s.ID
+	}
+	return s.ID + "@" + s.Ref
 }

@@ -1,0 +1,1 @@
+{"mcpServers":{"golden-server":{"args":["-y","@golden/server"],"command":"npx"}}}

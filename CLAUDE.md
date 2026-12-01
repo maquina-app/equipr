@@ -238,6 +238,42 @@ corrupts a real user config. Write its tests first.
 - `[OPEN]` **MCP manifests are read from `mcp.json` only.** Claude Code plugins
   may declare servers in `.mcp.json` or inline in `plugin.json`; those show no
   MCP components. Documented in the README's Known limitations.
+- `[RESOLVED 0.5.0]` **`info/exclude` is shared by every linked worktree.**
+  `git rev-parse --git-path info/exclude` in a linked worktree returns the
+  *main* repository's `.git/info/exclude` — git keeps `info/` in the common
+  dir, and there is no per-worktree exclude. The 0.5.0 brief assumed one. So
+  each project root owns a block keyed by its absolute path, the
+  read-modify-write is flock'd next to the file, and blocks whose root no
+  longer exists are pruned on every sync (that is the cleanup for a deleted
+  worktree). Side effect, documented: a root's patterns apply in sibling
+  worktrees too.
+- `[RESOLVED 0.5.0]` **Installing one component dropped its siblings' records.**
+  `install.Run` rebuilt the manifest as "everything not from this
+  source/plugin" + this run's placements, so `install src/p:a` after a full
+  install forgot `b` while its files stayed on disk. Records of the plugin that
+  a run neither plans nor skips are now carried over.
+- `[RESOLVED 0.5.0]` **Records point into a cache entry that a pin can move.**
+  `InstallRecord.SourcePath` is absolute into `sources/<id>` or
+  `sources/<id>@<sha12>`; when a branch pin moves, update must re-anchor it
+  (`rebaseSourcePath`) before hashing or re-applying, or it re-applies the old
+  commit forever. A no-op for unpinned sources.
+- `[RESOLVED 0.5.0]` **"unchanged" must also mean the target was not edited.**
+  Comparing the prior record's source hash to the new one called an overwrite
+  of a locally modified target "unchanged". The outcome now checks the
+  conflict result first.
+- `[DECIDED 0.5.0]` **0.4.0 bytes are guarded by goldens**
+  (`cmd/equipr/golden_test.go`, `-update-golden`). New fields that would
+  appear in user-scope files (`ref`, `resolved_sha`, `moved`) are `omitempty`
+  and set only for pinned sources. The one deliberate break is
+  `install --json`, which now emits the audit schema at both scopes.
+- `[DECIDED 0.5.0]` **Lock order: manifest lock → cache lock; never wait on the
+  global lock while holding a cache lock.** A project update holds only its
+  root's lock and takes the global lock just for the `sources.json` write,
+  after releasing cache locks — otherwise it can deadlock against a user
+  update (global → cache). Cache locks time out at 60 s (exit 4).
+- `[DECIDED 0.5.0]` **Project uninstall deletes `.mcp.json` only when it is
+  provably empty** (`{}` or an empty `mcpServers`) and untracked. It is the one
+  place equipr removes a config file; anything else in it keeps it.
 
 ## Spec detail (embedded source of truth)
 
@@ -269,6 +305,16 @@ corrupts a real user config. Write its tests first.
 - **§11:** update does 6 steps, auto re-applies to every recorded install.
 - **§13:** doctor flags broken-symlink / vanished-config-dir / orphaned-record,
   plus equipr's `modified-cache`.
+- **Scope (0.5.0):** `--scope user|project` + `--root` on install, uninstall,
+  update, status, doctor. Project: `<root>/.claude/skills`, `<root>/.mcp.json`
+  (claude-code only — other agents have no verified layout, exit 4 or skipped
+  under `--on-conflict skip`), always copy, records + lock in
+  `<root>/.equipr/` with root-relative targets, never touches `$HOME` or the
+  XDG state. Exclusion via `info/exclude` blocks; a tracked `.mcp.json` is
+  refused unless `--allow-tracked`.
+- **Pinning (0.5.0):** `add --ref` (git only; no `@` syntax). `Source.Ref` +
+  `ResolvedSHA`; pinned trees cached at `sources/<id>@<sha12>` (immutable,
+  kept until `remove --purge`); `update` re-resolves with `ls-remote`.
 - **§14 exit codes** (equipr's documented choice, also in README + `--help`):
   `0` ok · `1` generic/usage · `2` not found · `3` conflict · `4` environment ·
   `5` doctor found issues.

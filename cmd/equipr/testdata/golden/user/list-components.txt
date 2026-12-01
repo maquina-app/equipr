@@ -1,0 +1,5 @@
+golden-plugin  plugin
+  golden       1.0.0  1 skill, 1 command, 1 MCP server
+    skill      demo
+    command    deploy
+    mcp        golden-server

@@ -1,0 +1,16 @@
+{
+  "plugin": {
+    "name": "golden",
+    "version": "1.0.0",
+    "description": "Golden fixture",
+    "skills": [
+      "demo"
+    ],
+    "commands": [
+      "deploy"
+    ],
+    "mcp_servers": [
+      "golden-server"
+    ]
+  }
+}

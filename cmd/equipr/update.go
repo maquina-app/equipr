@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/install"
 	"github.com/maquina-app/equipr/internal/state"
 	"github.com/maquina-app/equipr/internal/ui"
@@ -12,6 +13,7 @@ import (
 )
 
 type updateOptions struct {
+	scope      scopeOptions
 	dryRun     bool
 	onConflict string
 }
@@ -30,14 +32,16 @@ func newUpdateCmd() *cobra.Command {
 	cmd.Flags().StringVar(&opts.onConflict, "on-conflict", "prompt",
 		"how to handle a locally-modified target: prompt|overwrite|skip|fail")
 	cmd.Flags().Bool("json", false, "output as JSON for scripting")
+	addScopeFlags(cmd, &opts.scope)
 	return cmd
 }
 
 func runUpdate(cmd *cobra.Command, opts *updateOptions) error {
 	a := newApp()
 	home := home()
-	if home == "" {
-		return fmt.Errorf("HOME is not set")
+	scope, err := opts.scope.resolve(cmd, home)
+	if err != nil {
+		return err
 	}
 
 	policy := install.ConflictPolicy(opts.onConflict)
@@ -56,11 +60,14 @@ func runUpdate(cmd *cobra.Command, opts *updateOptions) error {
 
 	res, err := install.Update(install.UpdateParams{
 		Home:            home,
-		State:           a.installs,
+		Scope:           scope,
+		State:           a.storeFor(scope),
 		Sources:         a.sources,
 		DryRun:          opts.dryRun,
 		Policy:          policy,
 		ConfirmConflict: confirm,
+		CacheDir:        a.paths.CacheDir,
+		LockSources:     sourcesLock(a, scope),
 	})
 	if err != nil {
 		return err
@@ -83,6 +90,9 @@ type updateJSON struct {
 	DryRun  bool                       `json:"dry_run"`
 	Changes []install.Change           `json:"changes"`
 	Counts  map[install.ChangeKind]int `json:"counts"`
+	// Moved is present only when a pinned ref moved (omitted otherwise, so an
+	// update of unpinned sources prints what 0.4.0 printed).
+	Moved []install.RefMove `json:"moved,omitempty"`
 }
 
 func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun bool) {
@@ -95,6 +105,7 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 			DryRun:  dryRun,
 			Changes: res.Changes,
 			Counts:  counts,
+			Moved:   res.Moved,
 		}
 		if out.Changes == nil {
 			out.Changes = []install.Change{}
@@ -109,6 +120,9 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 		header = "Dry run (nothing written)"
 	}
 	outf(cmd, "%s:\n", header)
+	for _, m := range res.Moved {
+		outf(cmd, "  moved     %s@%s %s -> %s\n", m.SourceID, m.Ref, shortSHA(m.From), shortSHA(m.To))
+	}
 
 	counts := map[install.ChangeKind]int{}
 	for _, c := range res.Changes {
@@ -172,4 +186,29 @@ func label(v string) string {
 		return "?"
 	}
 	return v
+}
+
+// sourcesLock returns the global lock for a project-scope update's registry
+// write. A user-scope update already holds it for the whole run.
+func sourcesLock(a *app, scope agent.Scope) func() (func(), error) {
+	if !scope.IsProject() {
+		return nil
+	}
+	return func() (func(), error) {
+		fl, err := a.installs.Lock()
+		if err != nil {
+			return nil, err
+		}
+		return func() { fl.Unlock() }, nil
+	}
+}
+
+func shortSHA(s string) string {
+	if len(s) > 12 {
+		return s[:12]
+	}
+	if s == "" {
+		return "?"
+	}
+	return s
 }

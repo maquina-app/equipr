@@ -15,6 +15,8 @@ type sourceSummary struct {
 	Kind        model.OriginKind `json:"kind,omitempty"`
 	Origin      string           `json:"origin,omitempty"`
 	Version     string           `json:"version,omitempty"`
+	Ref         string           `json:"ref,omitempty"`
+	ResolvedSHA string           `json:"resolved_sha,omitempty"`
 	PluginCount int              `json:"plugin_count"`
 	Plugins     []pluginSummary  `json:"plugins"`
 }
@@ -27,6 +29,9 @@ type pluginSummary struct {
 	Skills      []string `json:"skills,omitempty"`
 	Commands    []string `json:"commands,omitempty"`
 	MCPServers  []string `json:"mcp_servers,omitempty"`
+	// Ref and ResolvedSHA are the pin of the plugin's source (show only).
+	Ref         string `json:"ref,omitempty"`
+	ResolvedSHA string `json:"resolved_sha,omitempty"`
 }
 
 func summarizeSource(s *model.Source) sourceSummary {
@@ -36,6 +41,8 @@ func summarizeSource(s *model.Source) sourceSummary {
 		Kind:        s.Kind,
 		Origin:      s.Origin,
 		Version:     s.Version,
+		Ref:         s.Ref,
+		ResolvedSHA: s.ResolvedSHA,
 		PluginCount: len(s.Plugins),
 	}
 	for _, p := range s.Plugins {
@@ -94,7 +101,7 @@ func runShow(cmd *cobra.Command, sources []*model.Source, target string) error {
 	if err != nil {
 		return errNotFound("%v", err)
 	}
-	return showPlugin(cmd, p)
+	return showPlugin(cmd, s, p)
 }
 
 func showSource(cmd *cobra.Command, s *model.Source) error {
@@ -104,6 +111,9 @@ func showSource(cmd *cobra.Command, s *model.Source) error {
 	outf(cmd, "Source: %s\n", s.ID)
 	outf(cmd, "  Type:    %s\n", s.Type)
 	outf(cmd, "  Origin:  %s\n", s.Origin)
+	if s.Ref != "" {
+		outf(cmd, "  Ref:     %s (%s)\n", s.Ref, s.ResolvedSHA)
+	}
 	outf(cmd, "  Plugins: %d\n", len(s.Plugins))
 	for _, p := range s.Plugins {
 		outf(cmd, "    - %s (%s)\n", p.Name, p.Version)
@@ -111,9 +121,11 @@ func showSource(cmd *cobra.Command, s *model.Source) error {
 	return nil
 }
 
-func showPlugin(cmd *cobra.Command, p *model.Plugin) error {
+func showPlugin(cmd *cobra.Command, s *model.Source, p *model.Plugin) error {
 	if jsonFlag(cmd) {
-		return writeJSON(cmd, map[string]any{"plugin": summarizePlugin(p)})
+		ps := summarizePlugin(p)
+		ps.Ref, ps.ResolvedSHA = s.Ref, s.ResolvedSHA
+		return writeJSON(cmd, map[string]any{"plugin": ps})
 	}
 	outf(cmd, "Plugin: %s\n", p.Name)
 	outf(cmd, "  Version:    %s\n", p.Version)

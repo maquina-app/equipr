@@ -18,7 +18,7 @@ func TestCodexQuotesDottedServerName(t *testing.T) {
 	a, _ := ByID(Codex)
 	name := "io.github.acme/tools"
 
-	if _, err := a.InstallMCP(home, model.MCPEntry{Name: name, Command: "node"}); err != nil {
+	if _, err := a.InstallMCP(User(home), model.MCPEntry{Name: name, Command: "node"}); err != nil {
 		t.Fatalf("InstallMCP: %v", err)
 	}
 	path := filepath.Join(home, ".codex", "config.toml")
@@ -30,7 +30,7 @@ func TestCodexQuotesDottedServerName(t *testing.T) {
 
 	// Re-installing must replace the table, not append a duplicate (two tables
 	// with the same key is invalid TOML).
-	if _, err := a.InstallMCP(home, model.MCPEntry{Name: name, Command: "deno"}); err != nil {
+	if _, err := a.InstallMCP(User(home), model.MCPEntry{Name: name, Command: "deno"}); err != nil {
 		t.Fatalf("re-InstallMCP: %v", err)
 	}
 	raw, _ = os.ReadFile(path)
@@ -42,7 +42,7 @@ func TestCodexQuotesDottedServerName(t *testing.T) {
 	}
 
 	// And it must still be findable for removal.
-	if err := a.RemoveMCP(home, name); err != nil {
+	if err := a.RemoveMCP(User(home), name); err != nil {
 		t.Fatalf("RemoveMCP: %v", err)
 	}
 	raw, _ = os.ReadFile(path)
@@ -61,7 +61,7 @@ func TestCodexMatchesHandWrittenQuotedHeader(t *testing.T) {
 	os.WriteFile(path, []byte("model = \"o3\"\n\n[mcp_servers.\"demo\"]\ncommand = \"old\"\n"), 0o644)
 
 	a, _ := ByID(Codex)
-	if _, err := a.InstallMCP(home, model.MCPEntry{Name: "demo", Command: "new"}); err != nil {
+	if _, err := a.InstallMCP(User(home), model.MCPEntry{Name: "demo", Command: "new"}); err != nil {
 		t.Fatalf("InstallMCP: %v", err)
 	}
 	raw, _ := os.ReadFile(path)
@@ -84,7 +84,7 @@ func TestConfigWritePreservesMode(t *testing.T) {
 	os.WriteFile(path, []byte(`{"other":1}`), 0o600)
 
 	a, _ := ByID(ClaudeCode)
-	if _, err := a.InstallMCP(home, model.MCPEntry{Name: "demo", Command: "node"}); err != nil {
+	if _, err := a.InstallMCP(User(home), model.MCPEntry{Name: "demo", Command: "node"}); err != nil {
 		t.Fatalf("InstallMCP: %v", err)
 	}
 	fi, err := os.Stat(path)

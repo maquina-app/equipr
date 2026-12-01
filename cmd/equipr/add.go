@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"path/filepath"
 	"strings"
 	"time"
@@ -8,23 +9,27 @@ import (
 	"github.com/maquina-app/equipr/internal/fetchr"
 	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/source"
+	"github.com/maquina-app/equipr/internal/state"
 	"github.com/spf13/cobra"
 )
 
 func newAddCmd() *cobra.Command {
+	var ref string
 	cmd := &cobra.Command{
 		Use:   "add <origin>",
 		Short: "Add a source (marketplace, Agent Plugins repo, npm package, or archive URL)",
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runAdd(cmd, args[0])
+			return runAdd(cmd, args[0], ref)
 		},
 	}
+	cmd.Flags().StringVar(&ref, "ref", "",
+		"pin a git source to a tag, branch, or commit sha (re-adding with another ref repins; without --ref, unpins)")
 	cmd.Flags().Bool("json", false, "output as JSON for scripting")
 	return cmd
 }
 
-func runAdd(cmd *cobra.Command, origin string) error {
+func runAdd(cmd *cobra.Command, origin, ref string) error {
 	a := newApp()
 	if err := a.paths.Ensure(); err != nil {
 		return err
@@ -38,7 +43,8 @@ func runAdd(cmd *cobra.Command, origin string) error {
 		return err
 	}
 	id := o.ID()
-	dest := filepath.Join(a.paths.CacheDir, "sources", id)
+	sourcesDir := filepath.Join(a.paths.CacheDir, "sources")
+	dest := filepath.Join(sourcesDir, id)
 
 	// Classify the origin (git / npm / archive) and fetch it (spec §8). Re-add
 	// of an existing source refreshes: git pulls, npm/archive re-fetch.
@@ -48,24 +54,57 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	if err := source.CheckLocalOrigin(o.Base, kind); err != nil {
 		return err
 	}
-	cmd.PrintErrf("Fetching %s\n", o.Base)
-	sha, err := fetchr.Fetch(kind, o.Base, dest)
+	if ref != "" {
+		if kind != model.OriginGit {
+			return fmt.Errorf("--ref applies to git sources only; %s is fetched via %s", o.Base, kind)
+		}
+		if o.TreeRest != "" {
+			return fmt.Errorf("--ref cannot be combined with a /tree/ URL, which already names a ref; "+
+				"use %s#<subdirectory> --ref %s", o.Base, ref)
+		}
+	}
+
+	// Fetching writes into this source's cache entries, which concurrent
+	// installs may be reading: take the cache lock exclusively. It is released
+	// before the global lock is taken below (never wait on the global lock
+	// while holding a cache lock).
+	unlockCache, err := state.LockCache(a.paths.CacheDir, id, false)
 	if err != nil {
+		return err
+	}
+	var sha string
+	if ref != "" {
+		// A pinned tree is fetched into its own entry, keyed by commit, so the
+		// unpinned tree — and anything installed from it — is left as it was.
+		cmd.PrintErrf("Fetching %s at %s\n", o.Base, ref)
+		sha, dest, err = fetchr.FetchPinned(sourcesDir, id, o.Base, ref)
+	} else {
+		cmd.PrintErrf("Fetching %s\n", o.Base)
+		sha, err = fetchr.Fetch(kind, o.Base, dest)
+	}
+	if err != nil {
+		unlockCache()
 		return err
 	}
 
 	// A /tree/<ref>/<path> URL cannot be split without knowing the repo's real
 	// refs, so it is resolved now that the clone exists.
 	if err := o.ResolveTree(dest, fetchr.GitRefExists, fetchr.GitDefaultBranch(dest)); err != nil {
+		unlockCache()
 		return err
 	}
 
 	src, err := source.Load(dest, o, id, sha)
 	if err != nil {
+		unlockCache()
 		return err
+	}
+	if ref != "" {
+		src.Ref, src.ResolvedSHA = ref, sha
 	}
 	src.Digest = source.TreeDigest(source.EffectiveRoot(dest, o.Subpath))
 	src.AddedAt = time.Now()
+	unlockCache()
 
 	// sources.json is shared with update/remove, which mutate it under the
 	// equipr lock; take the same lock here so a concurrent run cannot clobber
@@ -80,6 +119,16 @@ func runAdd(cmd *cobra.Command, origin string) error {
 	if err != nil {
 		return err
 	}
+	if prev := findSourceOrNil(list, src.ID); prev != nil && prev.Ref != src.Ref {
+		switch {
+		case src.Ref == "":
+			cmd.PrintErrf("Unpinned %s (was pinned to %s); it now tracks the default branch\n", src.ID, prev.Ref)
+		case prev.Ref == "":
+			cmd.PrintErrf("Pinned %s to %s\n", src.ID, src.Ref)
+		default:
+			cmd.PrintErrf("Repinned %s from %s to %s\n", src.ID, prev.Ref, src.Ref)
+		}
+	}
 	list = upsertSource(list, src)
 	if err := a.sources.Save(list); err != nil {
 		return err
@@ -89,6 +138,9 @@ func runAdd(cmd *cobra.Command, origin string) error {
 		return writeJSON(cmd, map[string]any{"source": summarizeSource(src)})
 	}
 	outf(cmd, "Added %s (%s, fetched via %s) with %d plugin(s)\n", src.ID, src.Type, src.Kind, len(src.Plugins))
+	if src.Ref != "" {
+		outf(cmd, "  pinned to %s (%s)\n", src.Ref, src.ResolvedSHA)
+	}
 	for _, p := range src.Plugins {
 		outf(cmd, "  - %s %s\n", p.Name, p.Version)
 	}
@@ -113,4 +165,13 @@ func upsertSource(list []*model.Source, add *model.Source) []*model.Source {
 		}
 	}
 	return append(list, add)
+}
+
+func findSourceOrNil(list []*model.Source, id string) *model.Source {
+	for _, s := range list {
+		if s.ID == id {
+			return s
+		}
+	}
+	return nil
 }

@@ -58,7 +58,7 @@ go build -o equipr ./cmd/equipr && ./equipr --version
 ## Commands
 
 ```
-equipr add <origin>                       add a source (marketplace, AP repo, npm, or archive)
+equipr add <origin> [--ref <ref>]         add a source (marketplace, AP repo, npm, or archive)
 equipr list [source-id|source-id/plugin]  list sources and their plugins
 equipr show <source-id>[/plugin]          show source or plugin details
 equipr install <source>/<plugin>[:<comp>] install into detected agents
@@ -68,6 +68,10 @@ equipr uninstall <source>/<plugin>[:<comp>] remove installed files + records
 equipr doctor                             check install health + cache integrity
 equipr status                             report every recorded install
 ```
+
+`install`, `uninstall`, `update`, `status`, and `doctor` take
+`--scope user|project` (default `user`) and `--root <dir>`; see
+[Project scope](#project-scope).
 
 ## Usage examples
 
@@ -264,6 +268,28 @@ equipr update --on-conflict=skip    # leave locally-modified targets alone
 equipr update --on-conflict=fail    # abort on the first local modification
 ```
 
+Pin a git source to a tag, branch, or commit:
+
+```sh
+equipr add https://github.com/maquina-app/rails-claude-code --ref v1.4.0
+equipr add https://github.com/maquina-app/rails-claude-code --ref 3f9c2e1   # a commit
+equipr add https://github.com/maquina-app/rails-claude-code --ref main      # a branch: follows it on update
+```
+
+A pinned source records `ref` (as given) and `resolved_sha` (the commit it
+fetched); `list` shows it as `<id>@<ref>`, and `list --json`/`show --json`
+include both fields. Each install record stores the `resolved_sha` it was
+installed from.
+
+- `update` re-resolves the ref. A tag or commit stays put; a branch that moved
+  is fetched, re-applied, and reported (`moved  <id>@<ref> <old> -> <new>`).
+- Re-running `add` with another `--ref` repins; re-running it without `--ref`
+  unpins, so the source tracks the default branch again.
+- A pinned tree is cached per commit (`sources/<id>@<sha12>`), separate from the
+  unpinned clone, so pinning never changes what an existing install points at.
+- `--ref` applies to git origins only, and not to a `/tree/<ref>/…` URL (which
+  already names a ref) — use `<repo>#<subdirectory> --ref <ref>` instead.
+
 Remove and clean up:
 
 ```sh
@@ -289,6 +315,74 @@ equipr doctor                       # No issues found (exit 0)
 - `modified-cache` — a source's cached tree no longer matches the digest
   recorded when it was added
 
+## Project scope
+
+By default equipr installs at **user scope**: into each agent's personal config
+(`~/.claude/skills`, `~/.claude.json`, …). `--scope project` installs into one
+directory instead — typically a git worktree — without touching user-level
+config:
+
+```sh
+equipr install maquina-skills/rails:better-stimulus \
+  --scope project --root "$WORKTREE" -a claude-code --yes --json
+equipr status --scope project --root "$WORKTREE"
+equipr doctor --scope project --root "$WORKTREE"
+equipr update --scope project --root "$WORKTREE" --yes
+equipr uninstall maquina-skills/rails --scope project --root "$WORKTREE"
+```
+
+`--root` defaults to the current directory and is only valid with
+`--scope project`.
+
+| Agent | Skills and commands | MCP servers |
+|---|---|---|
+| `claude-code` | `<root>/.claude/skills/<name>/` | `<root>/.mcp.json` (`mcpServers` key) |
+| `codex`, `opencode`, `pi` | not supported yet | not supported yet |
+
+- **Agents.** An agent with no project layout fails with exit 4 — or, with
+  `--on-conflict skip`, is skipped and reported. `-a` names agents directly;
+  the interactive picker offers agents whose binary is on `$PATH`. With
+  `--yes`, at least one `-a` is required.
+- **Always copied.** Project installs never symlink (a link would point outside
+  the project, into equipr's cache); `--mechanism symlink` is refused.
+- **Records live in the root**: `<root>/.equipr/installs.json` (targets
+  relative to the root) and `<root>/.equipr/equipr.lock`. Deleting the
+  directory deletes them. Each root has its own lock, so installs into
+  different roots run in parallel; reads of the shared source cache take a
+  per-source lock (fetches wait up to 60 s, then fail with exit 4).
+- **Kept out of git.** Inside a git work tree, install adds the installed paths
+  and `.equipr/` to the repository's `info/exclude` (never `.gitignore`), in a
+  block equipr owns:
+
+  ```
+  # >>> equipr (managed) /path/to/worktree >>>
+  /.claude/skills/better-stimulus/
+  /.equipr/
+  /.mcp.json
+  # <<< equipr (managed) /path/to/worktree <<<
+  ```
+
+  Git keeps `info/exclude` in the repository's common directory, so **every
+  linked worktree of a repository shares one file**: each root gets its own
+  block, and a block whose root no longer exists is pruned the next time any
+  root syncs. Because the file is shared, a root's patterns apply in the
+  repository's other worktrees too. `uninstall` removes its lines; lines
+  outside the block are never touched. Turn this off with `--no-git-exclude`;
+  `--git-exclude` makes it mandatory (exit 4 outside a work tree).
+- **A tracked `.mcp.json` is refused** (exit 3): merging into it would show in
+  `git status` and could be committed. `--allow-tracked` merges anyway, prints
+  a warning, and leaves the file out of the exclude block. When uninstall
+  leaves an untracked `.mcp.json` empty, equipr deletes it.
+- **Claude Code asks before using project MCP servers.** Servers in a project
+  `.mcp.json` need approval (or `enableAllProjectMcpServers` in Claude Code's
+  settings) before they load; equipr does not change that setting.
+
+`doctor --scope project` checks the root's records and exits 5 on any of:
+`missing-target`, `modified-target`, `sha-mismatch` (installed from another
+commit than the source is pinned at now, or from a cache entry that is gone),
+`not-excluded` (an installed path or `.equipr/` would show in `git status`), and
+`orphaned-record`.
+
 ## Scripting: `--json`
 
 Every command accepts `--json` for machine-readable output — `list`, `show`,
@@ -304,6 +398,39 @@ equipr update --json
 equipr add https://example.com/releases/plugin-1.0.0.zip --json
 ```
 
+`install --json` reports one entry per agent × component, at both scopes:
+
+```json
+{
+  "scope": "project",
+  "root": "/Users/me/fragua/acme/worktrees/feature-123",
+  "installed": [
+    {
+      "source": "maquina-skills",
+      "plugin": "rails",
+      "component": "better-stimulus",
+      "kind": "skill",
+      "agent": "claude-code",
+      "target": ".claude/skills/better-stimulus",
+      "mechanism": "copy",
+      "plugin_version": "1.4.0",
+      "ref": "v1.4.0",
+      "resolved_sha": "3f9c2e1…",
+      "content_hash": "t1:…",
+      "result": "installed"
+    }
+  ],
+  "skipped": [],
+  "git_exclude": { "file": "/…/.git/info/exclude", "lines": 3 }
+}
+```
+
+`result` is `installed`, `unchanged`, `overwritten`, or `skipped` (skipped
+entries add a `reason`). `target` is relative to `root` at project scope and
+absolute at user scope, where `root` and `git_exclude` are omitted. `ref` and
+`resolved_sha` are empty for an unpinned source. `content_hash` is equipr's
+tagged tree hash (`t1:` + sha256 hex over relative paths and contents).
+
 `--yes` / `-y` skips every interactive prompt: it installs into all detected
 agents, installs all components, and resolves conflict prompts as *overwrite*
 (an explicit `--on-conflict` still wins).
@@ -317,8 +444,8 @@ These are equipr's documented, stable choices — safe to branch on in scripts:
 | `0` | success (including `doctor` with no issues) |
 | `1` | generic or usage error |
 | `2` | source / plugin / component not found (or nothing to uninstall) |
-| `3` | conflict (`--on-conflict=fail`, or a declined overwrite that stopped the run) |
-| `4` | environment / usage (`HOME` unset, no agents detected) |
+| `3` | conflict (`--on-conflict=fail`, a declined overwrite that stopped the run, or a git-tracked project `.mcp.json`) |
+| `4` | environment (`HOME` unset, no agents detected, an agent with no project layout, a cache-lock timeout, `--git-exclude` outside a git work tree) |
 | `5` | `doctor` found issues |
 
 ## Layout
@@ -327,7 +454,10 @@ State, config, and cache follow the XDG Base Directory layout:
 
 - `$XDG_STATE_HOME/equipr/` — `sources.json`, `installs.json`, `equipr.lock`
 - `$XDG_CONFIG_HOME/equipr/` — reserved for `config.toml` (created, not yet used)
-- `$XDG_CACHE_HOME/equipr/` — fetched source clones
+- `$XDG_CACHE_HOME/equipr/` — fetched sources: `sources/<id>` (unpinned),
+  `sources/<id>@<sha12>` (one per pinned commit; kept until
+  `remove --purge`), and `locks/` (per-source cache locks)
+- `<root>/.equipr/` — a project root's `installs.json` and `equipr.lock`
 
 `installs.json` records carry a content hash so `update` can detect local
 modifications before overwriting anything. The check is mechanism-aware: for
@@ -360,10 +490,13 @@ standard location (zsh): `equipr completion zsh > ${fpath[1]}/_equipr`.
   fetched tree — a relative path (`"source": "./path"`) or a `git-subdir`-style
   object carrying one. Entries pointing at a separate `github`/`npm`/`archive`
   source are skipped and reported; the rest of the marketplace still installs.
-- **No ref pinning.** Git sources are shallow-cloned from the default branch;
-  there is no way to pin a tag, branch, or commit.
-- **Skills are installed globally only** (each agent's personal skills dir).
-  Project-scoped installs are not supported.
+- **Project scope supports Claude Code only.** Codex, OpenCode, and Pi have no
+  verified project layout yet; installing into them at project scope fails
+  with exit 4.
+- **Pinning is git-only.** npm and archive sources cannot take `--ref`.
+- **Pinned caches are not garbage-collected.** Every commit a pin has resolved
+  to stays in the cache until `equipr remove <id> --purge`, because a project
+  install elsewhere may still be using it.
 - **Subagents are not a component type.** A plugin whose content is an `agents/`
   directory (Claude Code subagents) resolves with no installable components;
   equipr handles skills, commands, and MCP servers.

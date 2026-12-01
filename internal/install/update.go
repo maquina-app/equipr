@@ -28,6 +28,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/maquina-app/equipr/internal/agent"
@@ -85,7 +87,10 @@ type Change struct {
 
 // UpdateParams configures an update run.
 type UpdateParams struct {
-	Home    string
+	Home string
+	// Scope selects which records are updated: the user manifest (unset or
+	// ScopeUser) or one project root's.
+	Scope   agent.Scope
 	State   *state.Store
 	Sources *config.SourcesStore
 	DryRun  bool
@@ -94,24 +99,44 @@ type UpdateParams struct {
 	// under ConflictPrompt. It returns true to overwrite. May be nil; when nil
 	// and Policy is prompt, conflicts resolve to skip (safe default for tests).
 	ConfirmConflict func(rec *state.InstallRecord) (bool, error)
+	// CacheDir enables per-source cache locking (exclusive while re-fetching,
+	// shared while re-applying). Empty disables it.
+	CacheDir string
+	// LockSources, when set, guards the sources.json write. A project-scope
+	// update holds only its root's lock, so it must take the global lock for
+	// the registry write; a user-scope update already holds it (State is the
+	// global store) and leaves this nil.
+	LockSources func() (func(), error)
 }
 
 // UpdateResult reports what an update run did.
 type UpdateResult struct {
 	Changes []Change
+	// Moved lists pinned refs (branches, or a re-pointed tag) that resolved to
+	// a different commit than the one recorded.
+	Moved []RefMove
+}
+
+// RefMove reports a pinned ref that now resolves to another commit.
+type RefMove struct {
+	SourceID string `json:"source_id"`
+	Ref      string `json:"ref"`
+	From     string `json:"from"`
+	To       string `json:"to"`
 }
 
 // Update runs the six update steps (spec §11). Under DryRun it performs the
 // lazy source re-fetch and detects changes/conflicts but writes nothing to
 // installs.json, sources.json, agent skills, or agent config files.
 func Update(p UpdateParams) (*UpdateResult, error) {
+	scope := resolveScope(p.Home, p.Scope)
 	lock, err := p.State.Lock()
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
 
-	recs, err := p.State.Load()
+	recs, err := loadRecords(p.State, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -132,36 +157,72 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 
 	fresh := map[string]*model.Source{} // reloaded source per fetched ID
 	refreshed := map[string]bool{}
-	for id := range needed {
+	result := &UpdateResult{}
+	for _, id := range sortedKeys(needed) {
 		s, ok := sourcesByID[id]
 		if !ok {
 			continue // orphaned record; source no longer registered (doctor flags)
 		}
-		sha, err := refetchSource(s)
+		unlock, err := state.LockCache(p.CacheDir, id, false)
+		if err != nil {
+			return nil, err
+		}
+		sha, localDir, err := refetchSource(s)
+		unlock()
 		if err != nil {
 			// Cannot fetch fresh content; fall back to re-scanning the local
 			// dir as-is so already-present records can still be reconciled.
-			sha = ""
+			sha, localDir = s.ResolvedSHA, s.LocalDir
+		}
+		if s.Ref != "" && sha != "" && sha != s.ResolvedSHA {
+			result.Moved = append(result.Moved, RefMove{SourceID: id, Ref: s.Ref, From: s.ResolvedSHA, To: sha})
 		}
 		// The subpath was resolved at add time and recorded; re-resolving it from
 		// the origin here would re-run ref detection against a tree that may have
 		// moved on. Re-parse only to recover the fetchable base, then carry the
 		// recorded subpath forward verbatim.
 		o := originOf(s)
-		reloaded, err := source.Load(s.LocalDir, o, s.ID, sha)
+		reloaded, err := source.Load(localDir, o, s.ID, sha)
 		if err != nil {
 			return nil, fmt.Errorf("reload source %q after fetch: %w", s.ID, err)
+		}
+		if s.Ref != "" {
+			reloaded.Ref, reloaded.ResolvedSHA = s.Ref, sha
 		}
 		reloaded.Digest = source.TreeDigest(source.EffectiveRoot(reloaded.LocalDir, reloaded.Subpath))
 		fresh[id] = reloaded
 		refreshed[id] = true
 	}
 
+	// Re-applying copies out of the cache: hold each source's cache lock shared
+	// until the re-apply is done.
+	// They are released before step 6, which may wait on the global lock.
+	var unlocks []func()
+	releaseCache := func() {
+		for _, u := range unlocks {
+			u()
+		}
+		unlocks = nil
+	}
+	defer releaseCache()
+	for _, id := range sortedKeys(refreshed) {
+		unlock, err := state.LockCache(p.CacheDir, id, true)
+		if err != nil {
+			return nil, err
+		}
+		unlocks = append(unlocks, unlock)
+	}
+
 	// step 4 + 5 — conflict check and re-apply per record.
 	updated := make([]*state.InstallRecord, 0, len(recs))
-	result := &UpdateResult{}
 	for _, rec := range recs {
 		freshSrc := fresh[rec.SourceID]
+		if freshSrc != nil {
+			// A pinned source that moved now lives in another cache entry; point
+			// the record at the same component there. A no-op when the entry
+			// did not change (every unpinned source).
+			rec.SourcePath = rebaseSourcePath(rec.SourceID, rec.SourcePath, freshSrc.LocalDir)
+		}
 		var freshPlugin *model.Plugin
 		var oldVersion string
 		if s, ok := sourcesByID[rec.SourceID]; ok {
@@ -208,7 +269,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 				updated = append(updated, rec)
 				continue
 			}
-			inst, err := reapplyRecord(p.Home, rec, freshPlugin)
+			inst, err := reapplyRecord(scope, rec, freshPlugin)
 			if err != nil {
 				return nil, fmt.Errorf("re-apply MCP %s/%s@%s: %w", rec.Plugin, rec.Component, rec.Agent, err)
 			}
@@ -216,6 +277,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 			rec.SourcePath = inst.SourcePath
 			rec.Mechanism = string(inst.Mechanism)
 			rec.Hash = hashOf(inst.Target)
+			rec.ResolvedSHA = freshSrc.ResolvedSHA
 			change.Kind = ChangeApplied
 			updated = append(updated, rec)
 			result.Changes = append(result.Changes, change)
@@ -234,6 +296,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 
 		if targetExists && !modified && newHash == rec.Hash {
 			change.Kind = ChangeUpToDate
+			rec.ResolvedSHA = freshSrc.ResolvedSHA
 			updated = append(updated, rec)
 			result.Changes = append(result.Changes, change)
 			continue
@@ -267,7 +330,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 			change.Kind = ChangeApplied
 		}
 
-		inst, err := reapplyRecord(p.Home, rec, nil)
+		inst, err := reapplyRecord(scope, rec, nil)
 		if err != nil {
 			return nil, fmt.Errorf("re-apply %s/%s@%s: %w", rec.Plugin, rec.Component, rec.Agent, err)
 		}
@@ -275,19 +338,21 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		rec.SourcePath = inst.SourcePath
 		rec.Mechanism = string(inst.Mechanism)
 		rec.Hash = newHash
+		rec.ResolvedSHA = freshSrc.ResolvedSHA
 		updated = append(updated, rec)
 		result.Changes = append(result.Changes, change)
 	}
 
+	releaseCache()
+
 	// step 6 — persist (skip entirely under --dry-run).
 	if !p.DryRun {
 		if len(refreshed) > 0 && refreshedSourcesChanged(sources, fresh) {
-			applyFresh(sources, fresh)
-			if err := p.Sources.Save(sources); err != nil {
+			if err := saveFreshSources(p, sources, fresh); err != nil {
 				return nil, err
 			}
 		}
-		if err := p.State.Save(updated); err != nil {
+		if err := saveRecords(p.State, scope, updated); err != nil {
 			return nil, err
 		}
 	}
@@ -312,7 +377,7 @@ func resolveConflict(p UpdateParams, rec *state.InstallRecord) (bool, error) {
 // source content. freshPlugin is required for MCP components (to re-derive the
 // entry); it is ignored for skill/command which re-install straight from the
 // (already re-fetched) record.SourcePath.
-func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plugin) (*agent.Installed, error) {
+func reapplyRecord(scope agent.Scope, rec *state.InstallRecord, freshPlugin *model.Plugin) (*agent.Installed, error) {
 	a, err := agent.ByID(agent.ID(rec.Agent))
 	if err != nil {
 		return nil, err
@@ -327,10 +392,10 @@ func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plu
 	switch rec.ComponentType {
 	case model.ComponentSkill:
 		comp := model.Component{Type: rec.ComponentType, Name: rec.Component, Path: filepath.Base(rec.SourcePath)}
-		return ac.InstallSkill(home, filepath.Dir(rec.SourcePath), comp)
+		return ac.InstallSkill(scope, filepath.Dir(rec.SourcePath), comp)
 	case model.ComponentCommand:
 		comp := model.Component{Type: rec.ComponentType, Name: rec.Component, Path: filepath.Base(rec.SourcePath)}
-		return ac.InstallCommand(home, filepath.Dir(rec.SourcePath), comp)
+		return ac.InstallCommand(scope, filepath.Dir(rec.SourcePath), comp)
 	case model.ComponentMCP:
 		if freshPlugin == nil {
 			return nil, fmt.Errorf("no fresh plugin metadata for MCP re-apply")
@@ -339,48 +404,126 @@ func reapplyRecord(home string, rec *state.InstallRecord, freshPlugin *model.Plu
 		if !ok {
 			return nil, fmt.Errorf("MCP server %q no longer present in plugin %q", rec.Component, rec.Plugin)
 		}
-		return ac.InstallMCP(home, entry)
+		return ac.InstallMCP(scope, entry)
 	default:
 		return nil, fmt.Errorf("unknown component type %q", rec.ComponentType)
 	}
 }
 
-// refetchSource lazily refreshes one source. Marketplace sources are git-pulled
-// (or cloned if the cache dir was removed). AP sources are re-scanned from
-// their local dir; if that dir is itself a git repo it is pulled too. npm and
-// archive sources are re-fetched from their origin. Returns the current git SHA
-// ("" when none is available).
-func refetchSource(src *model.Source) (string, error) {
+// refetchSource lazily refreshes one source and returns its current commit
+// ("" when none is available) and the directory its tree is now in.
+//
+// A pinned source re-resolves its ref with ls-remote and fetches only when the
+// ref moved, into a new <id>@<sha> entry — so the tree any record was installed
+// from is never rewritten. A sha pin (ls-remote finds no such name) cannot
+// move; its entry is re-fetched only if it went missing.
+//
+// Unpinned sources behave as in 0.4.0: marketplace sources are git-pulled (or
+// cloned if the cache dir was removed); AP sources are re-scanned from their
+// local dir, git-pulled if it is a repo; npm and archive sources are re-fetched.
+func refetchSource(src *model.Source) (sha, localDir string, err error) {
 	base := originOf(src).Base
+	if src.Ref != "" {
+		return refetchPinned(src, base)
+	}
+	localDir = src.LocalDir
 	switch src.Kind {
 	case model.OriginNPM:
 		if err := fetchr.NpmPack(base, src.LocalDir); err != nil {
-			return "", err
+			return "", localDir, err
 		}
-		return "", nil
+		return "", localDir, nil
 	case model.OriginArchive:
-		return fetchr.ArchiveDownload(base, src.LocalDir)
+		sha, err = fetchr.ArchiveDownload(base, src.LocalDir)
+		return sha, localDir, err
 	default: // git-backed sources (marketplace or AP repo/dir)
 		switch src.Type {
 		case model.SourceTypeMarketplace:
 			if !pathExists(src.LocalDir) {
-				return fetchr.GitClone(base, src.LocalDir)
+				sha, err = fetchr.GitClone(base, src.LocalDir)
+				return sha, localDir, err
 			}
-			return fetchr.GitPull(src.LocalDir)
+			sha, err = fetchr.GitPull(src.LocalDir)
+			return sha, localDir, err
 		case model.SourceTypePlugin:
 			if pathExists(src.LocalDir) && isGitRepo(src.LocalDir) {
-				return fetchr.GitPull(src.LocalDir)
+				sha, err = fetchr.GitPull(src.LocalDir)
+				return sha, localDir, err
 			}
 			if pathExists(src.LocalDir) {
 				if sha, err := fetchr.GitHeadSHA(src.LocalDir); err == nil {
-					return sha, nil
+					return sha, localDir, nil
 				}
 			}
-			return "", nil
+			return "", localDir, nil
 		default:
-			return "", fmt.Errorf("unsupported source type %q", src.Type)
+			return "", localDir, fmt.Errorf("unsupported source type %q", src.Type)
 		}
 	}
+}
+
+func refetchPinned(src *model.Source, base string) (string, string, error) {
+	sourcesDir := filepath.Dir(src.LocalDir)
+	target := src.ResolvedSHA
+	remote, err := fetchr.GitLsRemote(base, src.Ref)
+	if err != nil {
+		return "", "", err
+	}
+	if remote != "" {
+		target = remote
+	}
+	if target == src.ResolvedSHA && pathExists(src.LocalDir) {
+		return src.ResolvedSHA, src.LocalDir, nil
+	}
+	sha, dir, err := fetchr.FetchPinned(sourcesDir, src.ID, base, target)
+	if err != nil {
+		return "", "", err
+	}
+	return sha, dir, nil
+}
+
+// rebaseSourcePath re-anchors a record's source path in a source's current
+// cache entry. Records hold an absolute path into the entry they were
+// installed from (cache/sources/<id> or cache/sources/<id>@<sha>); when a pin
+// moves, the same component now lives under a different entry. Paths outside
+// an entry named for this source are returned unchanged.
+func rebaseSourcePath(id, p, newLocalDir string) string {
+	rel, err := filepath.Rel(filepath.Dir(newLocalDir), p)
+	if err != nil {
+		return p
+	}
+	parts := strings.SplitN(filepath.ToSlash(rel), "/", 2)
+	if len(parts) != 2 || (parts[0] != id && !strings.HasPrefix(parts[0], id+"@")) {
+		return p
+	}
+	return filepath.Join(newLocalDir, filepath.FromSlash(parts[1]))
+}
+
+// saveFreshSources writes refreshed sources into the registry. Under
+// LockSources (project scope) it re-reads the registry inside the lock, since
+// another equipr may have changed it since this update loaded it.
+func saveFreshSources(p UpdateParams, sources []*model.Source, fresh map[string]*model.Source) error {
+	if p.LockSources != nil {
+		unlock, err := p.LockSources()
+		if err != nil {
+			return err
+		}
+		defer unlock()
+		if sources, err = p.Sources.Load(); err != nil {
+			return err
+		}
+	}
+	applyFresh(sources, fresh)
+	return p.Sources.Save(sources)
+}
+
+func sortedKeys(m map[string]bool) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 func isGitRepo(dir string) bool {
@@ -452,6 +595,9 @@ func refreshedSourcesChanged(cur []*model.Source, fresh map[string]*model.Source
 		if old.Digest != f.Digest {
 			return true
 		}
+		if old.ResolvedSHA != f.ResolvedSHA || old.LocalDir != f.LocalDir {
+			return true
+		}
 		if len(old.Plugins) != len(f.Plugins) {
 			return true
 		}
@@ -483,6 +629,10 @@ func applyFresh(cur []*model.Source, fresh map[string]*model.Source) {
 		}
 	}
 }
+
+// FetchBase is the part of a recorded source's origin that is fetched: the
+// origin with any "#subpath" removed.
+func FetchBase(src *model.Source) string { return originOf(src).Base }
 
 // originOf reconstructs the parsed origin for a recorded source: the fetchable
 // base comes from re-parsing Source.Origin, while the subpath is the one

@@ -1,0 +1,4 @@
+== opencode.json
+{"mcp":{"golden-server":{"command":["npx","-y","@golden/server"],"type":"local"}}}
+== skills/demo -> $HOME/cache/equipr/sources/golden-plugin/skills/demo
+== skills/deploy/SKILL.md -> $HOME/cache/equipr/sources/golden-plugin/commands/deploy.md

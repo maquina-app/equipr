@@ -3,6 +3,7 @@
 package install
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -21,13 +22,22 @@ import (
 
 // Params describes one install run.
 type Params struct {
-	Home       string
+	Home string
+	// Scope is where components land. Unset means the user scope rooted at
+	// Home, which is the 0.4.0 behavior.
+	Scope      agent.Scope
 	State      *state.Store
 	Agents     []*agent.Agent    // target agents, already detected + selected
 	Components []model.Component // components to install
 	SourceID   string
 	Plugin     *model.Plugin
 	SourceDir  string // local dir of the plugin's content
+	// ResolvedSHA is the commit of a pinned source, stamped on every record.
+	ResolvedSHA string
+	// CacheDir, when set, makes the run hold a shared lock on SourceID's cache
+	// entries while it copies from them, so a concurrent fetch cannot change
+	// the tree mid-copy. Empty (tests) disables cache locking.
+	CacheDir string
 
 	// Policy is how a locally-modified (or pre-existing) target is handled
 	// (spec §10.3 --on-conflict). It mirrors update's ConflictPolicy. When empty
@@ -37,12 +47,60 @@ type Params struct {
 	// ConflictPrompt. It returns true to overwrite. When nil and Policy is
 	// prompt, conflicts resolve to skip (safe default for non-interactive use).
 	ConfirmConflict func(rec *state.InstallRecord) (bool, error)
+	// Guard, when set, is asked about every planned placement before anything
+	// is written. A non-nil error refuses that placement: under ConflictSkip it
+	// becomes a skipped outcome, otherwise the whole run fails with it. Project
+	// scope uses it to refuse merging into a git-tracked .mcp.json.
+	Guard func(a *agent.Agent, c model.Component, target string) error
+}
+
+// OutcomeKind is what happened to one planned placement.
+type OutcomeKind string
+
+const (
+	// OutcomeInstalled means the target did not exist and was created.
+	OutcomeInstalled OutcomeKind = "installed"
+	// OutcomeUnchanged means the target was ours and already held this content.
+	OutcomeUnchanged OutcomeKind = "unchanged"
+	// OutcomeOverwritten means an existing target was replaced.
+	OutcomeOverwritten OutcomeKind = "overwritten"
+	// OutcomeSkipped means nothing was written for this placement.
+	OutcomeSkipped OutcomeKind = "skipped"
+)
+
+// Outcome reports one agent × component placement.
+type Outcome struct {
+	Agent     agent.ID
+	Component model.Component
+	Result    OutcomeKind
+	// Target is the absolute path the component was (or would have been)
+	// placed at; empty when the agent has no location for it in this scope.
+	Target string
+	// Record is the install record written for this placement, or the prior
+	// record kept in place for a skipped one (nil when there was none).
+	Record *state.InstallRecord
+	// Reason explains a skipped outcome.
+	Reason string
 }
 
 // Result reports what this run installed. Records holds only the placements
-// made by this invocation — not the whole manifest.
+// made by this invocation — not the whole manifest. Outcomes holds one entry
+// per planned placement, skipped ones included, in plan order.
 type Result struct {
-	Records []*state.InstallRecord
+	Records  []*state.InstallRecord
+	Outcomes []Outcome
+	// All is the whole manifest as saved for this scope (absolute paths). The
+	// caller needs it to rebuild state derived from every install in a project
+	// root, such as its git exclude block.
+	All []*state.InstallRecord
+}
+
+// placement is one planned agent × component install.
+type placement struct {
+	agent  *agent.Agent
+	comp   model.Component
+	target string
+	prior  *state.InstallRecord
 }
 
 // Run installs each component into each agent, then persists install records.
@@ -50,14 +108,26 @@ type Result struct {
 // locally modified (or was not installed by us), the --on-conflict policy is
 // applied instead of silently overwriting. MCP components are excluded from the
 // conflict check (a targeted single-key merge only touches the key we own).
+//
+// Every placement is planned before anything is written, so a component the
+// scope cannot take (an agent with no project layout, a refused guard) fails
+// the run before it has half-installed a plugin.
 func Run(p Params) (*Result, error) {
+	scope := resolveScope(p.Home, p.Scope)
 	lock, err := p.State.Lock()
 	if err != nil {
 		return nil, err
 	}
 	defer lock.Unlock()
 
-	existing, err := p.State.Load()
+	// Lock order: the manifest lock first, then the cache lock.
+	unlockCache, err := state.LockCache(p.CacheDir, p.SourceID, true)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockCache()
+
+	existing, err := loadRecords(p.State, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -69,60 +139,108 @@ func Run(p Params) (*Result, error) {
 			priorByKey[recordKey(r)] = r
 		}
 	}
-	// Start from records not owned by this source/plugin so we don't duplicate
-	// on re-install.
-	kept := filterOut(existing, p.SourceID, p.Plugin.Name)
 
-	installed := make([]*agent.Installed, 0, len(p.Agents)*len(p.Components))
-	// Records preserved when a conflict is skipped (mirrors update: a declined
-	// overwrite leaves the prior record in place rather than dropping it).
-	var skipped []*state.InstallRecord
+	res := &Result{}
+	var plan []placement
 	for _, a := range p.Agents {
+		ag := a
+		if scope.IsProject() {
+			// Project installs always copy: a symlink would point out of the
+			// worktree into the user's cache, and break when it is refreshed.
+			c := *a
+			c.Mechanism = agent.MechanismCopy
+			ag = &c
+		}
 		for _, c := range p.Components {
-			// Conflict check: skip MCP (targeted single-key merge is idempotent).
-			if c.Type != model.ComponentMCP {
-				prior := priorByKey[componentKey(a.ID, c)]
-				target := a.TargetPath(p.Home, c)
-				if conflictAtInstall(prior, target) {
-					overwrite, err := resolveInstallConflict(p, prior,
-						fmt.Sprintf("%s/%s (%s) - %s", p.Plugin.Name, c.Name, a.ID, target))
-					if err != nil {
-						return nil, err
-					}
-					if !overwrite {
-						// user declined / policy skip: leave target alone, keep its record
-						if prior != nil {
-							skipped = append(skipped, prior)
-						}
-						continue
-					}
-				}
-			}
-
-			var placement *agent.Installed
-			switch c.Type {
-			case model.ComponentSkill:
-				placement, err = a.InstallSkill(p.Home, p.SourceDir, c)
-			case model.ComponentCommand:
-				placement, err = a.InstallCommand(p.Home, p.SourceDir, c)
-			case model.ComponentMCP:
-				entry, ok := mcpByName(p.Plugin.MCPServers, c.Name)
-				if !ok {
-					return nil, fmt.Errorf("%w: MCP server %q in plugin %q", errcode.ErrNotFound, c.Name, p.Plugin.Name)
-				}
-				placement, err = a.InstallMCP(p.Home, entry)
-			default:
-				continue
+			pl := placement{agent: ag, comp: c, prior: priorByKey[componentKey(ag.ID, c)]}
+			target, err := ag.TargetPath(scope, c)
+			if err == nil && p.Guard != nil {
+				err = p.Guard(ag, c, target)
 			}
 			if err != nil {
-				return nil, err
+				if p.Policy != ConflictSkip {
+					return nil, err
+				}
+				res.Outcomes = append(res.Outcomes, Outcome{
+					Agent: ag.ID, Component: c, Result: OutcomeSkipped,
+					Target: target, Record: pl.prior, Reason: err.Error(),
+				})
+				continue
 			}
-			installed = append(installed, placement)
+			pl.target = target
+			plan = append(plan, pl)
 		}
 	}
 
-	fresh := make([]*state.InstallRecord, 0, len(installed))
-	for _, ins := range installed {
+	// Start from records not owned by this source/plugin so we don't duplicate
+	// on re-install. Records of placements we skip are carried over below.
+	kept := filterOut(existing, p.SourceID, p.Plugin.Name)
+	planned := map[string]bool{}
+	for _, pl := range plan {
+		planned[componentKey(pl.agent.ID, pl.comp)] = true
+	}
+	for _, o := range res.Outcomes {
+		if o.Record != nil {
+			kept = append(kept, o.Record)
+		}
+	}
+	// Records of this plugin that this run neither plans nor skipped (another
+	// agent or component than the ones requested) are kept as they are.
+	for key, r := range priorByKey {
+		if !planned[key] && !skippedKey(res.Outcomes, key) {
+			kept = append(kept, r)
+		}
+	}
+
+	var skippedRecs []*state.InstallRecord
+	for _, pl := range plan {
+		a, c := pl.agent, pl.comp
+		// Conflict check: skip MCP (targeted single-key merge is idempotent).
+		conflicted := c.Type != model.ComponentMCP && conflictAtInstall(pl.prior, pl.target)
+		if conflicted {
+			overwrite, err := resolveInstallConflict(p, pl.prior,
+				fmt.Sprintf("%s/%s (%s) - %s", p.Plugin.Name, c.Name, a.ID, pl.target))
+			if err != nil {
+				return nil, err
+			}
+			if !overwrite {
+				// user declined / policy skip: leave target alone, keep its record
+				if pl.prior != nil {
+					skippedRecs = append(skippedRecs, pl.prior)
+				}
+				res.Outcomes = append(res.Outcomes, Outcome{
+					Agent: a.ID, Component: c, Result: OutcomeSkipped, Target: pl.target,
+					Record: pl.prior, Reason: "target was modified locally or not installed by equipr",
+				})
+				continue
+			}
+		}
+
+		existed := pathExists(pl.target)
+		var before []byte
+		if c.Type == model.ComponentMCP {
+			before, _ = os.ReadFile(pl.target)
+		}
+
+		var ins *agent.Installed
+		switch c.Type {
+		case model.ComponentSkill:
+			ins, err = a.InstallSkill(scope, p.SourceDir, c)
+		case model.ComponentCommand:
+			ins, err = a.InstallCommand(scope, p.SourceDir, c)
+		case model.ComponentMCP:
+			entry, ok := mcpByName(p.Plugin.MCPServers, c.Name)
+			if !ok {
+				return nil, fmt.Errorf("%w: MCP server %q in plugin %q", errcode.ErrNotFound, c.Name, p.Plugin.Name)
+			}
+			ins, err = a.InstallMCP(scope, entry)
+		default:
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+
 		rec := &state.InstallRecord{
 			ID:            recordID(p.SourceID, p.Plugin.Name, ins),
 			SourceID:      p.SourceID,
@@ -134,18 +252,48 @@ func Run(p Params) (*Result, error) {
 			Target:        ins.Target,
 			SourcePath:    ins.SourcePath,
 			Hash:          hashOf(ins.SourcePath),
+			ResolvedSHA:   p.ResolvedSHA,
 			InstalledAt:   timeNow(),
 		}
-		fresh = append(fresh, rec)
+		res.Records = append(res.Records, rec)
+
+		result := OutcomeInstalled
+		switch {
+		case c.Type == model.ComponentMCP:
+			after, _ := os.ReadFile(pl.target)
+			if existed && bytes.Equal(before, after) {
+				result = OutcomeUnchanged
+			} else if pl.prior != nil {
+				result = OutcomeOverwritten
+			}
+		case !conflicted && pl.prior != nil && pl.prior.Hash == rec.Hash && pl.prior.Target == rec.Target && existed:
+			// It was ours, unmodified, and already held this exact content.
+			result = OutcomeUnchanged
+		case existed:
+			result = OutcomeOverwritten
+		}
+		res.Outcomes = append(res.Outcomes, Outcome{
+			Agent: a.ID, Component: c, Result: result, Target: pl.target, Record: rec,
+		})
 	}
 
-	kept = append(kept, fresh...)
-	kept = append(kept, skipped...)
+	kept = append(kept, res.Records...)
+	kept = append(kept, skippedRecs...)
 
-	if err := p.State.Save(kept); err != nil {
+	if err := saveRecords(p.State, scope, kept); err != nil {
 		return nil, err
 	}
-	return &Result{Records: fresh}, nil
+	res.All = kept
+	return res, nil
+}
+
+func skippedKey(outs []Outcome, key string) bool {
+	for _, o := range outs {
+		if o.Result == OutcomeSkipped && componentKey(o.Agent, o.Component) == key {
+			return true
+		}
+	}
+	return false
 }
 
 // conflictAtInstall reports whether installing into target would clobber a

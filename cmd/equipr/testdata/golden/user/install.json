@@ -1,0 +1,90 @@
+{
+  "scope": "user",
+  "installed": [
+    {
+      "source": "golden-plugin",
+      "plugin": "golden",
+      "component": "demo",
+      "kind": "skill",
+      "agent": "claude-code",
+      "target": "$HOME/.claude/skills/demo",
+      "mechanism": "copy",
+      "plugin_version": "1.0.0",
+      "ref": "",
+      "resolved_sha": "",
+      "content_hash": "t1:151743eaf8bf76c2bdf56d57af5ce806474d8185088681c7392aec426506fa51",
+      "result": "unchanged"
+    },
+    {
+      "source": "golden-plugin",
+      "plugin": "golden",
+      "component": "deploy",
+      "kind": "command",
+      "agent": "claude-code",
+      "target": "$HOME/.claude/skills/deploy/SKILL.md",
+      "mechanism": "copy",
+      "plugin_version": "1.0.0",
+      "ref": "",
+      "resolved_sha": "",
+      "content_hash": "t1:1e6ef551fc449b3a3dafed9c4b08e1620b904531c733de75e2642b13722551a8",
+      "result": "unchanged"
+    },
+    {
+      "source": "golden-plugin",
+      "plugin": "golden",
+      "component": "golden-server",
+      "kind": "mcp",
+      "agent": "claude-code",
+      "target": "$HOME/.claude.json",
+      "mechanism": "config",
+      "plugin_version": "1.0.0",
+      "ref": "",
+      "resolved_sha": "",
+      "content_hash": "t1:bb40796796ef78fdb11cb05e8a5a22e38b17ea5359bc1f040268af5f68fe55ec",
+      "result": "unchanged"
+    },
+    {
+      "source": "golden-plugin",
+      "plugin": "golden",
+      "component": "demo",
+      "kind": "skill",
+      "agent": "opencode",
+      "target": "$HOME/.config/opencode/skills/demo",
+      "mechanism": "symlink",
+      "plugin_version": "1.0.0",
+      "ref": "",
+      "resolved_sha": "",
+      "content_hash": "t1:151743eaf8bf76c2bdf56d57af5ce806474d8185088681c7392aec426506fa51",
+      "result": "unchanged"
+    },
+    {
+      "source": "golden-plugin",
+      "plugin": "golden",
+      "component": "deploy",
+      "kind": "command",
+      "agent": "opencode",
+      "target": "$HOME/.config/opencode/skills/deploy/SKILL.md",
+      "mechanism": "symlink",
+      "plugin_version": "1.0.0",
+      "ref": "",
+      "resolved_sha": "",
+      "content_hash": "t1:1e6ef551fc449b3a3dafed9c4b08e1620b904531c733de75e2642b13722551a8",
+      "result": "unchanged"
+    },
+    {
+      "source": "golden-plugin",
+      "plugin": "golden",
+      "component": "golden-server",
+      "kind": "mcp",
+      "agent": "opencode",
+      "target": "$HOME/.config/opencode/opencode.json",
+      "mechanism": "config",
+      "plugin_version": "1.0.0",
+      "ref": "",
+      "resolved_sha": "",
+      "content_hash": "t1:d295d2fe7ff2a8c331f4d47358a4c8b378f90048cb23819d4abff8f52941c038",
+      "result": "unchanged"
+    }
+  ],
+  "skipped": []
+}

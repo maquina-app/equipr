@@ -6,6 +6,7 @@ import (
 
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
+	"github.com/maquina-app/equipr/internal/gitexclude"
 	"github.com/maquina-app/equipr/internal/source"
 	"github.com/maquina-app/equipr/internal/state"
 )
@@ -22,9 +23,14 @@ type DoctorIssue struct {
 
 // DoctorParams configures `equipr doctor`.
 type DoctorParams struct {
-	Home    string
+	Home string
+	// Scope selects the manifest to check; unset means the user scope.
+	Scope   agent.Scope
 	State   *state.Store
 	Sources *config.SourcesStore
+	// Repo is the git work tree holding a project root, or nil (user scope, or
+	// a root outside git). It enables the not-excluded check.
+	Repo *gitexclude.Repo
 }
 
 // Doctor scans every recorded install for the three §13 failure classes:
@@ -38,6 +44,10 @@ type DoctorParams struct {
 //
 // It is read-only: it never fetches, writes, or prompts.
 func Doctor(p DoctorParams) ([]DoctorIssue, error) {
+	scope := resolveScope(p.Home, p.Scope)
+	if scope.IsProject() {
+		return doctorProject(p, scope)
+	}
 	recs, err := p.State.Load()
 	if err != nil {
 		return nil, err

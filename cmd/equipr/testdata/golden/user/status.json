@@ -1,0 +1,70 @@
+{
+  "entries": [
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "demo",
+      "component_type": "skill",
+      "agent": "claude-code",
+      "mechanism": "copy",
+      "target": "$HOME/.claude/skills/demo",
+      "version": "1.0.0",
+      "state": "ok"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "deploy",
+      "component_type": "command",
+      "agent": "claude-code",
+      "mechanism": "copy",
+      "target": "$HOME/.claude/skills/deploy/SKILL.md",
+      "version": "1.0.0",
+      "state": "ok"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "golden-server",
+      "component_type": "mcp",
+      "agent": "claude-code",
+      "mechanism": "config",
+      "target": "$HOME/.claude.json",
+      "version": "1.0.0",
+      "state": "ok"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "demo",
+      "component_type": "skill",
+      "agent": "opencode",
+      "mechanism": "symlink",
+      "target": "$HOME/.config/opencode/skills/demo",
+      "version": "1.0.0",
+      "state": "ok"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "deploy",
+      "component_type": "command",
+      "agent": "opencode",
+      "mechanism": "symlink",
+      "target": "$HOME/.config/opencode/skills/deploy/SKILL.md",
+      "version": "1.0.0",
+      "state": "ok"
+    },
+    {
+      "source_id": "golden-plugin",
+      "plugin": "golden",
+      "component": "golden-server",
+      "component_type": "mcp",
+      "agent": "opencode",
+      "mechanism": "config",
+      "target": "$HOME/.config/opencode/opencode.json",
+      "version": "1.0.0",
+      "state": "ok"
+    }
+  ]
+}

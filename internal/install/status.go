@@ -30,7 +30,13 @@ type StatusEntry struct {
 // the agent's config file still contains the server entry (a whole-file hash
 // would false-positive on unrelated edits).
 func Status(st *state.Store, src *config.SourcesStore) ([]StatusEntry, error) {
-	recs, err := st.Load()
+	return StatusIn(agent.Scope{}, st, src)
+}
+
+// StatusIn is Status for an explicit scope. At project scope, reported targets
+// are relative to the root, as they are stored.
+func StatusIn(scope agent.Scope, st *state.Store, src *config.SourcesStore) ([]StatusEntry, error) {
+	recs, err := loadRecords(st, scope)
 	if err != nil {
 		return nil, err
 	}
@@ -54,37 +60,42 @@ func Status(st *state.Store, src *config.SourcesStore) ([]StatusEntry, error) {
 			ComponentType: r.ComponentType,
 			Agent:         r.Agent,
 			Mechanism:     r.Mechanism,
-			Target:        r.Target,
+			Target:        RelTarget(scope, r.Target),
 			Version:       versionByPlugin[r.SourceID+"/"+r.Plugin],
 		}
-		switch r.ComponentType {
-		case model.ComponentMCP:
-			// Present if the target config still contains the server name.
-			if mcpEntryPresent(r.Target, r.Component) {
-				e.State = "ok"
-			} else {
-				e.State = "missing"
-			}
-		default:
-			if !pathExists(r.Target) {
-				e.State = "missing"
-			} else if r.Mechanism == string(agent.MechanismSymlink) {
-				// A symlink target is owned by us; it is only "modified" if the
-				// user detached it (replaced it with a real dir/file).
-				if isSymlink(r.Target) {
-					e.State = "ok"
-				} else {
-					e.State = "modified"
-				}
-			} else if !hashMatches(r.Hash, r.Target) {
-				e.State = "modified"
-			} else {
-				e.State = "ok"
-			}
-		}
+		e.State = recordState(r)
 		out = append(out, e)
 	}
 	return out, nil
+}
+
+// recordState is "ok", "modified", or "missing" for one record (absolute
+// paths).
+func recordState(r *state.InstallRecord) string {
+	switch r.ComponentType {
+	case model.ComponentMCP:
+		// Present if the target config still contains the server name.
+		if mcpEntryPresent(r.Target, r.Component) {
+			return "ok"
+		}
+		return "missing"
+	default:
+		if !pathExists(r.Target) {
+			return "missing"
+		}
+		if r.Mechanism == string(agent.MechanismSymlink) {
+			// A symlink target is owned by us; it is only "modified" if the
+			// user detached it (replaced it with a real dir/file).
+			if isSymlink(r.Target) {
+				return "ok"
+			}
+			return "modified"
+		}
+		if !hashMatches(r.Hash, r.Target) {
+			return "modified"
+		}
+		return "ok"
+	}
 }
 
 // mcpEntryPresent reports whether the config file at path still contains a

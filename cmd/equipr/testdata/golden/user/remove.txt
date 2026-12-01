@@ -1,0 +1,2 @@
+Removed source golden-plugin (plugin)
+  0 install record(s) for this source remain (orphaned); run `equipr doctor` to flag them

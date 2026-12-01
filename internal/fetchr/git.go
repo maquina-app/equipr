@@ -7,7 +7,10 @@ package fetchr
 import (
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -71,4 +74,107 @@ func GitDefaultBranch(dir string) string {
 		return b
 	}
 	return ""
+}
+
+// shaRef matches a full or abbreviated commit sha.
+var shaRef = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// IsSHA reports whether ref looks like a commit sha rather than a name.
+func IsSHA(ref string) bool { return shaRef.MatchString(ref) }
+
+// GitLsRemote returns the commit a branch or tag named ref points at on url,
+// or "" when url has no such branch or tag (a sha, or a deleted ref). An
+// annotated tag resolves to the commit it tags, not the tag object.
+func GitLsRemote(url, ref string) (string, error) {
+	cmd := exec.Command("git", "ls-remote", url, "refs/heads/"+ref, "refs/tags/"+ref, "refs/tags/"+ref+"^{}")
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("git ls-remote %s %s: %w: %s", url, ref, err, strings.TrimSpace(string(out)))
+	}
+	found := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 {
+			found[f[1]] = f[0]
+		}
+	}
+	for _, k := range []string{"refs/heads/" + ref, "refs/tags/" + ref + "^{}", "refs/tags/" + ref} {
+		if sha := found[k]; sha != "" {
+			return sha, nil
+		}
+	}
+	return "", nil
+}
+
+// GitFetchRef fetches ref (a branch, tag, or commit sha) of url into dest,
+// which must not exist, and returns the commit checked out. It tries the
+// cheapest form first: a shallow single-branch clone works for branches and
+// tags; a shallow fetch of the sha works where the server allows it; a full
+// clone plus checkout works everywhere else (an abbreviated sha, or a server
+// that refuses to serve unadvertised commits).
+func GitFetchRef(url, ref, dest string) (string, error) {
+	attempts := [][][]string{
+		{{"clone", "-q", "--depth", "1", "--branch", ref, "--single-branch", url, dest}},
+		{{"init", "-q", dest}, {"-C", dest, "fetch", "-q", "--depth", "1", url, ref},
+			{"-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"}},
+		{{"clone", "-q", url, dest}, {"-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", ref}},
+	}
+	var last error
+	for _, steps := range attempts {
+		os.RemoveAll(dest)
+		last = nil
+		for _, args := range steps {
+			cmd := exec.Command("git", args...)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				last = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
+				break
+			}
+		}
+		if last == nil {
+			return GitHeadSHA(dest)
+		}
+	}
+	os.RemoveAll(dest)
+	return "", fmt.Errorf("fetch %s at %q: %w", url, ref, last)
+}
+
+// PinnedDir is where a pinned source's tree lives in the cache:
+// <sourcesDir>/<id>@<sha12>. Keying by commit makes every pinned tree
+// immutable — a moved branch or a repin fetches into a new directory — so an
+// install that copied from (or still points at) an older commit is never
+// changed underneath.
+func PinnedDir(sourcesDir, id, sha string) string {
+	short := sha
+	if len(short) > 12 {
+		short = short[:12]
+	}
+	return filepath.Join(sourcesDir, id+"@"+short)
+}
+
+// FetchPinned fetches ref of url into the cache entry for the commit it
+// resolves to, and returns that commit and directory. When the entry already
+// exists it is reused as-is. The fetch goes to a temp dir that is renamed into
+// place, so a reader never sees a half-written tree.
+func FetchPinned(sourcesDir, id, url, ref string) (sha, dir string, err error) {
+	if err := os.MkdirAll(sourcesDir, 0o755); err != nil {
+		return "", "", err
+	}
+	tmp, err := os.MkdirTemp(sourcesDir, ".fetch-"+id+"-")
+	if err != nil {
+		return "", "", err
+	}
+	defer os.RemoveAll(tmp)
+	tree := filepath.Join(tmp, "tree")
+	sha, err = GitFetchRef(url, ref, tree)
+	if err != nil {
+		return "", "", err
+	}
+	dir = PinnedDir(sourcesDir, id, sha)
+	if _, err := os.Stat(dir); err == nil {
+		return sha, dir, nil
+	}
+	if err := os.Rename(tree, dir); err != nil {
+		return "", "", err
+	}
+	return sha, dir, nil
 }

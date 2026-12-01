@@ -34,13 +34,13 @@ func (a *Agent) MCPConfigPath(home string) string {
 	}
 }
 
-// InstallMCP merges an MCP server entry into the agent's global MCP config,
+// InstallMCP merges an MCP server entry into the agent's MCP config for scope,
 // preserving every unrelated byte, and returns a placement for the
 // InstallRecord. The merge itself is delegated to mcpmerge.
-func (a *Agent) InstallMCP(home string, entry model.MCPEntry) (*Installed, error) {
-	path := a.MCPConfigPath(home)
-	if path == "" {
-		return nil, fmt.Errorf("no MCP config path for agent %q", a.ID)
+func (a *Agent) InstallMCP(scope Scope, entry model.MCPEntry) (*Installed, error) {
+	path, err := a.MCPConfigPathIn(scope)
+	if err != nil {
+		return nil, err
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
@@ -71,10 +71,10 @@ func (a *Agent) InstallMCP(home string, entry model.MCPEntry) (*Installed, error
 // RemoveMCP removes an MCP server entry the agent's global MCP config, again
 // as a targeted single-key deletion (every other byte preserved). It is a
 // no-op if the server is not present or the config file does not exist.
-func (a *Agent) RemoveMCP(home string, name string) error {
-	path := a.MCPConfigPath(home)
-	if path == "" {
-		return fmt.Errorf("no MCP config path for agent %q", a.ID)
+func (a *Agent) RemoveMCP(scope Scope, name string) error {
+	path, err := a.MCPConfigPathIn(scope)
+	if err != nil {
+		return err
 	}
 	raw, err := os.ReadFile(path)
 	if os.IsNotExist(err) {

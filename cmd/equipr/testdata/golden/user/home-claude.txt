@@ -1,0 +1,7 @@
+== skills/demo/SKILL.md
+# demo
+v1
+== skills/demo/notes.txt
+helper
+== skills/deploy/SKILL.md
+# deploy

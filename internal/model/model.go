@@ -48,8 +48,16 @@ type Source struct {
 	// the plugin is at the root of the fetched tree. It exists because the Agent
 	// Plugins spec roots a plugin at a directory and defines no multi-plugin
 	// index, so a repo of several packages is addressed one directory at a time.
-	Subpath string    `json:"subpath,omitempty"`
-	Plugins []*Plugin `json:"plugins"`
+	Subpath string `json:"subpath,omitempty"`
+	// Ref is the git ref (tag, branch, or commit sha) the source is pinned to,
+	// exactly as given to `add --ref`. Empty for an unpinned source, which
+	// tracks the default branch.
+	Ref string `json:"ref,omitempty"`
+	// ResolvedSHA is the commit Ref resolved to when it was last fetched. A
+	// pinned source's tree lives at cache/sources/<id>@<sha12>, so this also
+	// names the cache entry LocalDir points at.
+	ResolvedSHA string    `json:"resolved_sha,omitempty"`
+	Plugins     []*Plugin `json:"plugins"`
 	// UnsupportedPlugins names marketplace entries whose source form equipr
 	// cannot resolve inside the fetched tree (remote github/npm/archive
 	// references). They are skipped rather than failing the whole marketplace.

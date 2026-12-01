@@ -80,7 +80,7 @@ func TestInstallSkillCopy(t *testing.T) {
 	plugin, comp, _ := makePlugin(t)
 	home := makeHome(t, ".claude")
 	a := byID(t, ClaudeCode)
-	got, err := a.InstallSkill(home, plugin, comp)
+	got, err := a.InstallSkill(User(home), plugin, comp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +101,7 @@ func TestInstallSkillSymlink(t *testing.T) {
 	plugin, comp, _ := makePlugin(t)
 	home := makeHome(t, ".pi/agent")
 	a := byID(t, Pi)
-	got, err := a.InstallSkill(home, plugin, comp)
+	got, err := a.InstallSkill(User(home), plugin, comp)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -134,7 +134,7 @@ func TestInstallCommandNormalizesToSKILL(t *testing.T) {
 	plugin, _, cmd := makePlugin(t)
 	home := makeHome(t, ".config/opencode")
 	a := byID(t, OpenCode)
-	got, err := a.InstallCommand(home, plugin, cmd)
+	got, err := a.InstallCommand(User(home), plugin, cmd)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,10 +149,10 @@ func TestInstallIdempotent(t *testing.T) {
 	plugin, comp, _ := makePlugin(t)
 	home := makeHome(t, ".codex")
 	a := byID(t, Codex)
-	if _, err := a.InstallSkill(home, plugin, comp); err != nil {
+	if _, err := a.InstallSkill(User(home), plugin, comp); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.InstallSkill(home, plugin, comp); err != nil {
+	if _, err := a.InstallSkill(User(home), plugin, comp); err != nil {
 		t.Fatalf("reinstall failed: %v", err)
 	}
 }
