@@ -163,10 +163,9 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 			return err
 		}
 	}
-	_ = excludeReport
 
 	if jsonFlag(cmd) {
-		return writeJSON(cmd, map[string]any{"installed": dedupeRecords(res.Records)})
+		return writeJSON(cmd, buildInstallReport(scope, src, plugin, res, excludeReport))
 	}
 	// Skips go to stderr: stdout keeps exactly the 0.4.0 shape.
 	for _, o := range res.Outcomes {
@@ -379,4 +378,79 @@ func restorePinned(cmd *cobra.Command, a *app, src *model.Source) error {
 		return fmt.Errorf("restored %s into %s, but the registry expects %s", src.ID, dir, src.LocalDir)
 	}
 	return nil
+}
+
+// installReport is the --json payload for `equipr install`, at both scopes. It
+// is a caller's audit trail: one entry per agent x component, saying what was
+// placed where, from which commit, and with what content hash.
+type installReport struct {
+	Scope string `json:"scope"`
+	// Root is the project root (project scope only).
+	Root      string         `json:"root,omitempty"`
+	Installed []installEntry `json:"installed"`
+	Skipped   []installEntry `json:"skipped"`
+	// GitExclude is set when this run wrote the root's info/exclude block.
+	GitExclude *gitExcludeReport `json:"git_exclude,omitempty"`
+}
+
+type installEntry struct {
+	Source    string              `json:"source"`
+	Plugin    string              `json:"plugin"`
+	Component string              `json:"component"`
+	Kind      model.ComponentType `json:"kind"`
+	Agent     string              `json:"agent"`
+	// Target is relative to root at project scope, absolute at user scope.
+	Target        string `json:"target"`
+	Mechanism     string `json:"mechanism"`
+	PluginVersion string `json:"plugin_version"`
+	Ref           string `json:"ref"`
+	ResolvedSHA   string `json:"resolved_sha"`
+	// ContentHash is the recorded hash of the installed content, in equipr's
+	// tagged form ("t1:<sha256 hex>", a path-aware tree hash).
+	ContentHash string `json:"content_hash"`
+	// Result is installed, unchanged, overwritten, or skipped.
+	Result string `json:"result"`
+	// Reason says why a skipped entry was skipped.
+	Reason string `json:"reason,omitempty"`
+}
+
+func buildInstallReport(scope agent.Scope, src *model.Source, plugin *model.Plugin, res *install.Result,
+	exclude *gitExcludeReport) installReport {
+	rep := installReport{
+		Scope:      string(scope.Kind),
+		Installed:  []installEntry{},
+		Skipped:    []installEntry{},
+		GitExclude: exclude,
+	}
+	if scope.IsProject() {
+		rep.Root = scope.Base
+	}
+	for _, o := range res.Outcomes {
+		e := installEntry{
+			Source:        src.ID,
+			Plugin:        plugin.Name,
+			Component:     o.Component.Name,
+			Kind:          o.Component.Type,
+			Agent:         string(o.Agent),
+			Target:        install.RelTarget(scope, o.Target),
+			PluginVersion: plugin.Version,
+			Ref:           src.Ref,
+			Result:        string(o.Result),
+			Reason:        o.Reason,
+		}
+		if r := o.Record; r != nil {
+			e.Mechanism, e.ContentHash = r.Mechanism, r.Hash
+			if o.Result == install.OutcomeSkipped {
+				e.ResolvedSHA = r.ResolvedSHA
+			} else {
+				e.ResolvedSHA = src.ResolvedSHA
+			}
+		}
+		if o.Result == install.OutcomeSkipped {
+			rep.Skipped = append(rep.Skipped, e)
+		} else {
+			rep.Installed = append(rep.Installed, e)
+		}
+	}
+	return rep
 }
