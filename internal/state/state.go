@@ -3,6 +3,7 @@
 package state
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/gofrs/flock"
+	"github.com/maquina-app/equipr/internal/errcode"
 	"github.com/maquina-app/equipr/internal/model"
 )
 
@@ -87,4 +89,46 @@ func (s *Store) Save(recs []*InstallRecord) error {
 		return err
 	}
 	return os.Rename(tmp, s.dataPath)
+}
+
+// CacheLockTimeout bounds how long a cache lock is waited for. A variable so
+// tests can shorten it.
+var CacheLockTimeout = 60 * time.Second
+
+// LockCache locks one source's cache entries (cache/sources/<id> and every
+// cache/sources/<id>@<sha>) through cache/locks/<id>.lock: shared to read from
+// the cache, exclusive to fetch into it. Locking per source, not globally, is
+// what lets installs into different project roots run side by side.
+//
+// It gives up after CacheLockTimeout with an errcode.ErrEnv error (exit 4)
+// rather than hanging a non-interactive caller. An empty cacheDir disables
+// locking and returns a no-op unlock.
+//
+// Lock order: never wait on the global state lock while holding a cache lock.
+func LockCache(cacheDir, id string, shared bool) (func(), error) {
+	if cacheDir == "" {
+		return func() {}, nil
+	}
+	dir := filepath.Join(cacheDir, "locks")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return nil, err
+	}
+	fl := flock.New(filepath.Join(dir, id+".lock"))
+	ctx, cancel := context.WithTimeout(context.Background(), CacheLockTimeout)
+	defer cancel()
+	var ok bool
+	var err error
+	if shared {
+		ok, err = fl.TryRLockContext(ctx, 100*time.Millisecond)
+	} else {
+		ok, err = fl.TryLockContext(ctx, 100*time.Millisecond)
+	}
+	if err != nil && !errors.Is(err, context.DeadlineExceeded) {
+		return nil, fmt.Errorf("lock cache for %s: %w", id, err)
+	}
+	if !ok {
+		return nil, fmt.Errorf("%w: timed out after %s waiting for the cache lock on source %q (another equipr is fetching it)",
+			errcode.ErrEnv, CacheLockTimeout, id)
+	}
+	return func() { fl.Unlock() }, nil
 }

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
@@ -81,9 +82,9 @@ func RemoveSource(p RemoveParams) (*RemoveResult, error) {
 		if err := p.State.Save(keptRecs); err != nil {
 			return nil, err
 		}
-		if removed.LocalDir != "" {
-			if err := os.RemoveAll(removed.LocalDir); err != nil {
-				return nil, fmt.Errorf("remove cache dir %s: %w", removed.LocalDir, err)
+		for _, dir := range cacheEntries(removed) {
+			if err := os.RemoveAll(dir); err != nil {
+				return nil, fmt.Errorf("remove cache dir %s: %w", dir, err)
 			}
 		}
 	}
@@ -183,4 +184,36 @@ func removeInstalled(scope agent.Scope, rec *state.InstallRecord) error {
 		os.Remove(filepath.Dir(rec.Target))
 	}
 	return nil
+}
+
+// cacheEntries lists every cache directory that belongs to a source: its
+// LocalDir, plus — beside it in the cache — the unpinned tree <id> and every
+// pinned tree <id>@<sha>, which accumulate as a pin moves or is changed. Only
+// siblings named for this source's ID are matched, so a LocalDir outside the
+// cache (a test fixture, a hand-edited registry) never widens the deletion.
+func cacheEntries(src *model.Source) []string {
+	if src.LocalDir == "" {
+		return nil
+	}
+	out := []string{src.LocalDir}
+	dir := filepath.Dir(src.LocalDir)
+	base := filepath.Base(src.LocalDir)
+	if base != src.ID && !strings.HasPrefix(base, src.ID+"@") {
+		return out
+	}
+	if p := filepath.Join(dir, src.ID); p != src.LocalDir {
+		out = append(out, p)
+	}
+	pinned, _ := filepath.Glob(filepath.Join(dir, globEscape(src.ID)+"@*"))
+	for _, p := range pinned {
+		if p != src.LocalDir {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func globEscape(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, "*", `\*`, "?", `\?`, "[", `\[`)
+	return r.Replace(s)
 }

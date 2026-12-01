@@ -5,6 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/install"
 	"github.com/maquina-app/equipr/internal/state"
 	"github.com/maquina-app/equipr/internal/ui"
@@ -65,6 +66,8 @@ func runUpdate(cmd *cobra.Command, opts *updateOptions) error {
 		DryRun:          opts.dryRun,
 		Policy:          policy,
 		ConfirmConflict: confirm,
+		CacheDir:        a.paths.CacheDir,
+		LockSources:     sourcesLock(a, scope),
 	})
 	if err != nil {
 		return err
@@ -87,6 +90,9 @@ type updateJSON struct {
 	DryRun  bool                       `json:"dry_run"`
 	Changes []install.Change           `json:"changes"`
 	Counts  map[install.ChangeKind]int `json:"counts"`
+	// Moved is present only when a pinned ref moved (omitted otherwise, so an
+	// update of unpinned sources prints what 0.4.0 printed).
+	Moved []install.RefMove `json:"moved,omitempty"`
 }
 
 func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun bool) {
@@ -99,6 +105,7 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 			DryRun:  dryRun,
 			Changes: res.Changes,
 			Counts:  counts,
+			Moved:   res.Moved,
 		}
 		if out.Changes == nil {
 			out.Changes = []install.Change{}
@@ -113,6 +120,9 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 		header = "Dry run (nothing written)"
 	}
 	outf(cmd, "%s:\n", header)
+	for _, m := range res.Moved {
+		outf(cmd, "  moved     %s@%s %s -> %s\n", m.SourceID, m.Ref, shortSHA(m.From), shortSHA(m.To))
+	}
 
 	counts := map[install.ChangeKind]int{}
 	for _, c := range res.Changes {
@@ -176,4 +186,29 @@ func label(v string) string {
 		return "?"
 	}
 	return v
+}
+
+// sourcesLock returns the global lock for a project-scope update's registry
+// write. A user-scope update already holds it for the whole run.
+func sourcesLock(a *app, scope agent.Scope) func() (func(), error) {
+	if !scope.IsProject() {
+		return nil
+	}
+	return func() (func(), error) {
+		fl, err := a.installs.Lock()
+		if err != nil {
+			return nil, err
+		}
+		return func() { fl.Unlock() }, nil
+	}
+}
+
+func shortSHA(s string) string {
+	if len(s) > 12 {
+		return s[:12]
+	}
+	if s == "" {
+		return "?"
+	}
+	return s
 }

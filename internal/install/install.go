@@ -34,6 +34,10 @@ type Params struct {
 	SourceDir  string // local dir of the plugin's content
 	// ResolvedSHA is the commit of a pinned source, stamped on every record.
 	ResolvedSHA string
+	// CacheDir, when set, makes the run hold a shared lock on SourceID's cache
+	// entries while it copies from them, so a concurrent fetch cannot change
+	// the tree mid-copy. Empty (tests) disables cache locking.
+	CacheDir string
 
 	// Policy is how a locally-modified (or pre-existing) target is handled
 	// (spec §10.3 --on-conflict). It mirrors update's ConflictPolicy. When empty
@@ -115,6 +119,13 @@ func Run(p Params) (*Result, error) {
 		return nil, err
 	}
 	defer lock.Unlock()
+
+	// Lock order: the manifest lock first, then the cache lock.
+	unlockCache, err := state.LockCache(p.CacheDir, p.SourceID, true)
+	if err != nil {
+		return nil, err
+	}
+	defer unlockCache()
 
 	existing, err := loadRecords(p.State, scope)
 	if err != nil {

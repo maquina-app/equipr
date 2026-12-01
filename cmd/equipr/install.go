@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/maquina-app/equipr/internal/agent"
+	"github.com/maquina-app/equipr/internal/fetchr"
 	"github.com/maquina-app/equipr/internal/install"
 	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/state"
@@ -75,6 +76,11 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		return err
 	}
 	srcDir := filepath.Join(src.LocalDir, plugin.SourceDir)
+	if src.Ref != "" && src.ResolvedSHA != "" {
+		if err := restorePinned(cmd, a, src); err != nil {
+			return err
+		}
+	}
 	if _, err := os.Stat(srcDir); err != nil {
 		return fmt.Errorf("plugin source dir %s unavailable (run `equipr add %s` to fetch): %w", srcDir, src.Origin, err)
 	}
@@ -142,6 +148,8 @@ func runInstall(cmd *cobra.Command, target string, opts *installOptions) error {
 		SourceID:        src.ID,
 		Plugin:          plugin,
 		SourceDir:       srcDir,
+		ResolvedSHA:     src.ResolvedSHA,
+		CacheDir:        a.paths.CacheDir,
 		Policy:          policy,
 		ConfirmConflict: installConfirm(),
 		Guard:           trackedMCPGuard(cmd, scope, exclude, opts.exclude.allowTracked),
@@ -344,4 +352,31 @@ func allComponents(plugin *model.Plugin) []model.Component {
 		out = append(out, model.Component{Type: model.ComponentMCP, Name: m.Name})
 	}
 	return out
+}
+
+// restorePinned re-fetches a pinned source's exact commit when its cache entry
+// is gone (a cleaned cache, a new machine with a copied registry). It fetches
+// the recorded sha, not the ref, so a moved branch cannot change what an
+// install of this pin gets.
+func restorePinned(cmd *cobra.Command, a *app, src *model.Source) error {
+	if _, err := os.Stat(src.LocalDir); err == nil {
+		return nil
+	}
+	unlock, err := state.LockCache(a.paths.CacheDir, src.ID, false)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := os.Stat(src.LocalDir); err == nil {
+		return nil // another process restored it while we waited
+	}
+	cmd.PrintErrf("Fetching %s at %s (cache entry missing)\n", install.FetchBase(src), src.ResolvedSHA)
+	_, dir, err := fetchr.FetchPinned(filepath.Dir(src.LocalDir), src.ID, install.FetchBase(src), src.ResolvedSHA)
+	if err != nil {
+		return err
+	}
+	if dir != src.LocalDir {
+		return fmt.Errorf("restored %s into %s, but the registry expects %s", src.ID, dir, src.LocalDir)
+	}
+	return nil
 }
