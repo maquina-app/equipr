@@ -34,6 +34,7 @@ func NpmPack(spec, dest string) error {
 	ctx, cancel := context.WithTimeout(context.Background(), npmSubprocessTimeout)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, "npm", "pack", strings.TrimPrefix(spec, "npm:"), "--json", "--pack-destination", work)
+	cmd.WaitDelay = subprocessWaitDelay // npm's own children (prepack scripts) can outlive the kill
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("npm pack %s: %w: %s", spec, err, strings.TrimSpace(string(out)))

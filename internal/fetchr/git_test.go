@@ -122,31 +122,41 @@ func TestGitCommandEnv(t *testing.T) {
 	}
 }
 
-// A git invocation that would hang must be killed by the context deadline.
+// A git invocation that would hang must be killed by the context deadline —
+// and must release equipr, which reads output through CombinedOutput exactly
+// like this. The hook's `sleep` is a child of git that survives git's kill and
+// holds the output pipe; the earlier version of this test used Run() with no
+// pipes, so it passed while the production path still blocked for the full
+// sleep. Regression for missing WaitDelay.
 func TestGitCommandTimesOut(t *testing.T) {
+	old := subprocessWaitDelay
+	subprocessWaitDelay = 200 * time.Millisecond
+	t.Cleanup(func() { subprocessWaitDelay = old })
+
 	repo := initRepo(t)
 	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	git(t, repo, "add", "f.txt")
+	marker := filepath.Join(repo, "hook-ran")
 	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
-	if err := os.WriteFile(hook, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	// hook executable bit
-	if err := os.Chmod(hook, 0o755); err != nil {
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\ntouch '"+marker+"'\nsleep 30\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
 	defer cancel()
-	cmd := gitCommand(ctx, "-C", repo, "-c", "user.email=t@e.dev", "-c", "user.name=t", "commit", "-qam", "x")
+	cmd := gitCommand(ctx, "-C", repo, "-c", "user.email=t@e.dev", "-c", "user.name=t", "commit", "-qm", "x")
 	start := time.Now()
-	err := cmd.Run()
+	_, err := cmd.CombinedOutput()
 	elapsed := time.Since(start)
+	if _, statErr := os.Stat(marker); statErr != nil {
+		t.Fatal("pre-commit hook never ran; the test is not exercising a hang")
+	}
 	if err == nil {
 		t.Fatal("pre-commit hook that sleeps should time out")
 	}
 	if elapsed >= 10*time.Second {
-		t.Fatalf("command was not killed at the deadline (waited %s)", elapsed)
+		t.Fatalf("CombinedOutput was not released at the deadline (waited %s)", elapsed)
 	}
 }

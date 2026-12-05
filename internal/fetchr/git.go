@@ -24,16 +24,23 @@ import (
 // minute bound.
 const gitSubprocessTimeout = 10 * time.Minute
 
+// subprocessWaitDelay bounds how long a git or npm call may keep equipr
+// waiting after its deadline kills the process. Killing git does not kill its
+// children (git-remote-https, ssh, hooks), and CombinedOutput/Output wait
+// until every holder of the output pipe exits — so without WaitDelay the
+// deadline only stops git itself while equipr keeps blocking on a child that
+// may never exit. A var so tests can shorten it.
+var subprocessWaitDelay = 5 * time.Second
+
 // gitCommand builds a git invocation that inherits the user environment (nil
 // Env means inherit) with two guardrails appended: terminal prompting is
 // disabled — a credentials prompt is a hang in a CLI that holds a lock — and
-// the call is bounded by gitSubprocessTimeout. Credential helpers, .gitconfig
-// URL rewrites, and SSH agents are unaffected.
+// the call is bounded by gitSubprocessTimeout plus subprocessWaitDelay.
+// Credential helpers, .gitconfig URL rewrites, and SSH agents are unaffected.
 func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
 	c := exec.CommandContext(ctx, "git", args...)
-	env := os.Environ()
-	env = append(env, "GIT_TERMINAL_PROMPT=0")
-	c.Env = env
+	c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	c.WaitDelay = subprocessWaitDelay
 	return c
 }
 
@@ -82,9 +89,9 @@ func GitHeadSHA(dest string) (string, error) {
 // tags reachable from it resolve — which is what makes it a reliable test of
 // "did this URL name the branch we actually have?".
 func GitRefExists(dir, ref string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
 	for _, cand := range []string{"refs/remotes/origin/" + ref, "refs/heads/" + ref, "refs/tags/" + ref} {
-		ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
-		defer cancel()
 		cmd := gitCommand(ctx, "-C", dir, "rev-parse", "--verify", "--quiet", cand)
 		if err := cmd.Run(); err == nil {
 			return true
