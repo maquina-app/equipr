@@ -274,6 +274,27 @@ corrupts a real user config. Write its tests first.
 - `[DECIDED 0.5.0]` **Project uninstall deletes `.mcp.json` only when it is
   provably empty** (`{}` or an empty `mcpServers`) and untracked. It is the one
   place equipr removes a config file; anything else in it keeps it.
+- `[CORRECTED 2026-12]` **`update`'s `obsolete` branch keeps the record, it
+  does not drop it.** The Phase-4 note above ("drops the record … leaving files
+  for `uninstall`/`doctor`") was self-contradictory: `uninstall` is
+  manifest-driven, so a dropped record made the installed files unreachable by
+  any command, and the source stays registered so `doctor`'s orphaned-record
+  check never fires. Each later update re-flags it until the user uninstalls.
+- `[RESOLVED 2026-12]` **A failed `add` may only clean up a cache dir it
+  created.** The cleanup ran on every `Load` failure, including a re-add of a
+  *registered* origin — the refresh path — so an upstream that broke its
+  manifest deleted the cache that symlinked (opencode/pi) installs point into.
+  Cleanup is gated on the ID not being registered before the add.
+- `[RESOLVED 2026-12]` **A subprocess deadline needs `cmd.WaitDelay`.**
+  `exec.CommandContext` kills git, not its children (`git-remote-https`, ssh,
+  hooks), and `CombinedOutput`/`Output` wait for every holder of the pipe — so
+  the deadline fired and equipr still blocked, holding the lock. A test using
+  `Run()` with no pipes cannot see this; test through `CombinedOutput`.
+- `[RESOLVED 2026-12]` **MCP presence is a key lookup, never a text search.**
+  `~/.claude.json` holds per-project `mcpServers` maps, URLs, and paths, so a
+  server's name survives in the file after its key is gone. `status` and
+  `doctor` go through `agent.HasMCP` (gjson / parsed TOML header), the same key
+  the editors write.
 
 ## Spec detail (embedded source of truth)
 
@@ -366,9 +387,3 @@ to publish, on `homebrew-tap` to push the cask).
   `--on-conflict=skip|overwrite|fail` against a hand-edited target.
   `sandbox/home` picks up a read-only module cache; `chmod -R u+w sandbox`
   before deleting.
-- `[CORRECTED 2026-12]` **`update`'s `obsolete` branch keeps the record, it does not drop it.** The
-  Phase-4 note ("update drops the record and reports it, leaving files for `uninstall`/`doctor") was
-  self-contradictory: `uninstall` is manifest-driven, so a dropped record made the installed files
-  unreachable by any command, and the source stays registered so `doctor`'s orphaned-record check
-  never fires. Keeping the record keeps `uninstall` working; each later update re-flags it until the
-  user removes it. Found by auditing #11 during the code review.
