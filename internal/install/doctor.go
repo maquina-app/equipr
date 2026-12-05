@@ -7,6 +7,7 @@ import (
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
 	"github.com/maquina-app/equipr/internal/gitexclude"
+	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/source"
 	"github.com/maquina-app/equipr/internal/state"
 )
@@ -95,6 +96,20 @@ func Doctor(p DoctorParams) ([]DoctorIssue, error) {
 						r.Plugin, r.Component, r.Agent, r.Target, dest),
 				})
 			}
+		}
+
+		// An MCP record's target is the agent config file itself, so the file
+		// being present proves nothing: the user (or another tool) may have
+		// removed the server key since the install. Only check while the
+		// agent's config dir still exists — a vanished dir is already its own
+		// finding above, and there is no second issue to stack on it.
+		if r.ComponentType == model.ComponentMCP && dirExists(cfgDir) && !mcpEntryPresent(r.Target, r.Component) {
+			issues = append(issues, DoctorIssue{
+				Kind:   "missing-mcp",
+				Record: r,
+				Detail: fmt.Sprintf("%s/%s (%s) server %q is no longer present in agent config %s",
+					r.Plugin, r.Component, r.Agent, r.Component, r.Target),
+			})
 		}
 	}
 
