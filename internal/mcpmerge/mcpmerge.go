@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/tidwall/gjson"
 	"github.com/tidwall/sjson"
 )
 
@@ -47,6 +48,17 @@ func SetJSON(raw []byte, path string, value []byte) ([]byte, error) {
 		return nil, fmt.Errorf("mcpmerge: set %q: %w", path, err)
 	}
 	return out, nil
+}
+
+// HasJSON reports whether raw (a JSON document) holds a value at path, using
+// the same sjson/gjson path syntax as SetJSON and DeleteJSON — so a check
+// looks at exactly the key an edit would write, never at a same-named string
+// elsewhere in the file. An invalid or empty document holds nothing.
+func HasJSON(raw []byte, path string) bool {
+	if !gjson.ValidBytes(raw) {
+		return false
+	}
+	return gjson.GetBytes(raw, path).Exists()
 }
 
 // DeleteJSON removes the JSON value at path from raw and returns the resulting
@@ -273,6 +285,20 @@ func TomlKey(name string) string {
 func nonBlank(lines []string) bool {
 	for _, ln := range lines {
 		if strings.TrimSpace(ln) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// HasTOMLTable reports whether raw declares the table header (e.g.
+// "[mcp_servers.foo]"). Headers are compared on parsed key segments, the same
+// way SetTOMLTable and DeleteTOMLTable find the table they edit.
+func HasTOMLTable(raw []byte, header string) bool {
+	headerTrim := strings.TrimSpace(header)
+	want := parseTOMLHeader(headerTrim)
+	for _, ln := range strings.Split(string(raw), "\n") {
+		if headerMatches(trimEq(ln), headerTrim, want) {
 			return true
 		}
 	}

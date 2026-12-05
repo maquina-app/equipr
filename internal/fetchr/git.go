@@ -5,6 +5,7 @@
 package fetchr
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -12,12 +13,43 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
+
+// gitSubprocessTimeout bounds every git invocation. equipr shells out so the
+// user's credential helpers and SSH agent keep working; without a bound a
+// git waiting on something that will never answer (a dead remote, a credential
+// prompt into a closed pipe) stalls the CLI while it holds the equipr lock,
+// and every later command hangs behind it. The HTTP fetcher has the same 10
+// minute bound.
+var gitSubprocessTimeout = 10 * time.Minute // a var so tests can shorten it
+
+// subprocessWaitDelay bounds how long a git or npm call may keep equipr
+// waiting after its deadline kills the process. Killing git does not kill its
+// children (git-remote-https, ssh, hooks), and CombinedOutput/Output wait
+// until every holder of the output pipe exits — so without WaitDelay the
+// deadline only stops git itself while equipr keeps blocking on a child that
+// may never exit. A var so tests can shorten it.
+var subprocessWaitDelay = 5 * time.Second
+
+// gitCommand builds a git invocation that inherits the user environment (nil
+// Env means inherit) with two guardrails appended: terminal prompting is
+// disabled — a credentials prompt is a hang in a CLI that holds a lock — and
+// the call is bounded by gitSubprocessTimeout plus subprocessWaitDelay.
+// Credential helpers, .gitconfig URL rewrites, and SSH agents are unaffected.
+func gitCommand(ctx context.Context, args ...string) *exec.Cmd {
+	c := exec.CommandContext(ctx, "git", args...)
+	c.Env = append(os.Environ(), "GIT_TERMINAL_PROMPT=0")
+	c.WaitDelay = subprocessWaitDelay
+	return c
+}
 
 // GitClone clones url into dest and returns the resolved HEAD SHA. dest must
 // not already exist (the caller creates a fresh directory).
 func GitClone(url, dest string) (string, error) {
-	cmd := exec.Command("git", "clone", "--depth", "1", url, dest)
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
+	cmd := gitCommand(ctx, "clone", "--depth", "1", url, dest)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git clone %s: %w: %s", url, err, strings.TrimSpace(string(out)))
 	}
@@ -27,7 +59,9 @@ func GitClone(url, dest string) (string, error) {
 // GitPull updates an existing clone at dest to the remote HEAD and returns the
 // new SHA. It is a no-op if the tree is already up to date.
 func GitPull(dest string) (string, error) {
-	cmd := exec.Command("git", "-C", dest, "pull", "--ff-only")
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
+	cmd := gitCommand(ctx, "-C", dest, "pull", "--ff-only")
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return "", fmt.Errorf("git pull %s: %w: %s", dest, err, strings.TrimSpace(string(out)))
 	}
@@ -36,7 +70,9 @@ func GitPull(dest string) (string, error) {
 
 // GitHeadSHA returns the current commit SHA at dest.
 func GitHeadSHA(dest string) (string, error) {
-	cmd := exec.Command("git", "-C", dest, "rev-parse", "HEAD")
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
+	cmd := gitCommand(ctx, "-C", dest, "rev-parse", "HEAD")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git rev-parse HEAD in %s: %w", dest, err)
@@ -53,8 +89,10 @@ func GitHeadSHA(dest string) (string, error) {
 // tags reachable from it resolve — which is what makes it a reliable test of
 // "did this URL name the branch we actually have?".
 func GitRefExists(dir, ref string) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
 	for _, cand := range []string{"refs/remotes/origin/" + ref, "refs/heads/" + ref, "refs/tags/" + ref} {
-		cmd := exec.Command("git", "-C", dir, "rev-parse", "--verify", "--quiet", cand)
+		cmd := gitCommand(ctx, "-C", dir, "rev-parse", "--verify", "--quiet", cand)
 		if err := cmd.Run(); err == nil {
 			return true
 		}
@@ -65,7 +103,9 @@ func GitRefExists(dir, ref string) bool {
 // GitDefaultBranch returns the branch name HEAD points at in the clone at dir,
 // or "" if it cannot be determined. Used only to make an error message concrete.
 func GitDefaultBranch(dir string) string {
-	cmd := exec.Command("git", "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
+	cmd := gitCommand(ctx, "-C", dir, "rev-parse", "--abbrev-ref", "HEAD")
 	out, err := cmd.Output()
 	if err != nil {
 		return ""
@@ -86,7 +126,9 @@ func IsSHA(ref string) bool { return shaRef.MatchString(ref) }
 // or "" when url has no such branch or tag (a sha, or a deleted ref). An
 // annotated tag resolves to the commit it tags, not the tag object.
 func GitLsRemote(url, ref string) (string, error) {
-	cmd := exec.Command("git", "ls-remote", url, "refs/heads/"+ref, "refs/tags/"+ref, "refs/tags/"+ref+"^{}")
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
+	cmd := gitCommand(ctx, "ls-remote", url, "refs/heads/"+ref, "refs/tags/"+ref, "refs/tags/"+ref+"^{}")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git ls-remote %s %s: %w: %s", url, ref, err, strings.TrimSpace(string(out)))
@@ -119,12 +161,16 @@ func GitFetchRef(url, ref, dest string) (string, error) {
 			{"-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"}},
 		{{"clone", "-q", url, dest}, {"-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", ref}},
 	}
+	// One deadline covers every attempt: a remote that hangs the first form
+	// would hang the others too, and the run holds the cache lock throughout.
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
 	var last error
 	for _, steps := range attempts {
 		os.RemoveAll(dest)
 		last = nil
 		for _, args := range steps {
-			cmd := exec.Command("git", args...)
+			cmd := gitCommand(ctx, args...)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				last = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 				break

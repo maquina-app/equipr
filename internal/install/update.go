@@ -38,6 +38,7 @@ import (
 	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/source"
 	"github.com/maquina-app/equipr/internal/state"
+	"github.com/maquina-app/equipr/internal/version"
 )
 
 // ConflictPolicy is how `equipr update` handles a locally-modified installed
@@ -68,10 +69,17 @@ const (
 	// ChangeConflictSkipped means a locally-modified target was left alone.
 	ChangeConflictSkipped ChangeKind = "conflict-skipped"
 	// ChangeObsolete means the component no longer exists upstream; its record
-	// was dropped (installed files are left in place for `uninstall`/`doctor`).
+	// is KEPT so `uninstall` (manifest-driven) can still remove the installed
+	// files, and every later update re-flags it until the user removes it.
 	ChangeObsolete ChangeKind = "obsolete"
 	// ChangeDryRun means the update is in --dry-run mode; nothing was written.
 	ChangeDryRun ChangeKind = "would-update"
+	// ChangeRefreshFailed means the source could not be reloaded after its
+	// fetch (or the whole fetch failed and the tree is unusable). Its records
+	// are kept unchanged — nothing is re-applied for it — and `doctor` still
+	// checks the cache against the last good digest. Reported per record so
+	// one broken source is visible without aborting the other sources' update.
+	ChangeRefreshFailed ChangeKind = "refresh-failed"
 )
 
 // Change describes one recorded component's outcome during update.
@@ -83,6 +91,16 @@ type Change struct {
 	Kind       ChangeKind `json:"kind"`
 	OldVersion string     `json:"old_version"`
 	NewVersion string     `json:"new_version"`
+	// Err carries the reason a change could not reflect fresh source content:
+	// the source's refetch failed (change processed from the cached copy), or
+	// its tree could not be reloaded (ChangeRefreshFailed). Empty in the
+	// normal case.
+	Err string `json:"error,omitempty"`
+	// Conflict marks a change that involves a locally-modified target. Under
+	// --dry-run the generic would-update kind would otherwise hide that the
+	// run intends to overwrite a local edit — the single piece of information
+	// the user most needs before deciding to proceed.
+	Conflict bool `json:"conflict,omitempty"`
 }
 
 // UpdateParams configures an update run.
@@ -158,6 +176,8 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 	fresh := map[string]*model.Source{} // reloaded source per fetched ID
 	refreshed := map[string]bool{}
 	result := &UpdateResult{}
+	broken := map[string]error{}      // id → why its tree could not be reloaded
+	fetchFailed := map[string]error{} // id → why its refetch fell back to the cache
 	for _, id := range sortedKeys(needed) {
 		s, ok := sourcesByID[id]
 		if !ok {
@@ -172,7 +192,10 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if err != nil {
 			// Cannot fetch fresh content; fall back to re-scanning the local
 			// dir as-is so already-present records can still be reconciled.
+			// The failure is not silent: it is reported on every affected
+			// change, so a stale tree is never presented as freshly updated.
 			sha, localDir = s.ResolvedSHA, s.LocalDir
+			fetchFailed[id] = err
 		}
 		if s.Ref != "" && sha != "" && sha != s.ResolvedSHA {
 			result.Moved = append(result.Moved, RefMove{SourceID: id, Ref: s.Ref, From: s.ResolvedSHA, To: sha})
@@ -184,10 +207,18 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		o := originOf(s)
 		reloaded, err := source.Load(localDir, o, s.ID, sha)
 		if err != nil {
-			return nil, fmt.Errorf("reload source %q after fetch: %w", s.ID, err)
+			// An unreadable source must not abort the update for every other
+			// source: hold its records unchanged (reported below) and let the
+			// rest of the run proceed. Its digest is not persisted, so `doctor`
+			// still compares it against the last good baseline.
+			broken[id] = fmt.Errorf("reload source %q after fetch: %w", s.ID, err)
+			continue
 		}
 		if s.Ref != "" {
 			reloaded.Ref, reloaded.ResolvedSHA = s.Ref, sha
+		}
+		if fetchFailed[id] != nil {
+			carryVersions(reloaded, s)
 		}
 		reloaded.Digest = source.TreeDigest(source.EffectiveRoot(reloaded.LocalDir, reloaded.Subpath))
 		fresh[id] = reloaded
@@ -244,6 +275,20 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if freshPlugin != nil {
 			change.NewVersion = freshPlugin.Version
 		}
+		if ferr, had := fetchFailed[rec.SourceID]; had && ferr != nil {
+			change.Err = fmt.Sprintf("fetch failed (processed from cached copy): %v", ferr)
+		}
+
+		if berr, held := broken[rec.SourceID]; held {
+			// Source could not be reloaded: keep the record and its files as-is.
+			change.Kind = ChangeRefreshFailed
+			if berr != nil {
+				change.Err = berr.Error()
+			}
+			updated = append(updated, rec)
+			result.Changes = append(result.Changes, change)
+			continue
+		}
 
 		if freshSrc == nil || freshPlugin == nil {
 			// Source or plugin is gone; can't re-apply. Keep the record so
@@ -260,7 +305,10 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if rec.ComponentType == model.ComponentMCP {
 			if !mcpServerExists(freshPlugin, rec.Component) {
 				change.Kind = ChangeObsolete
-				result.Changes = append(result.Changes, change) // record dropped
+				// Record kept, not dropped: see the skill/command branch below —
+				// for MCP the stranded artifact includes the config key.
+				updated = append(updated, rec)
+				result.Changes = append(result.Changes, change)
 				continue
 			}
 			if p.DryRun {
@@ -287,7 +335,14 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		// skill / command
 		if !pathExists(rec.SourcePath) {
 			change.Kind = ChangeObsolete
-			result.Changes = append(result.Changes, change) // record dropped
+			// Record kept, not dropped: uninstall works purely from the
+			// manifest, so dropping the record here stranded the installed
+			// files with no command able to remove them — the source stays
+			// registered, so doctor's orphaned-record check never fires
+			// either. The record persists until an explicit `equipr
+			// uninstall`, and every later update keeps flagging it.
+			updated = append(updated, rec)
+			result.Changes = append(result.Changes, change)
 			continue
 		}
 		newHash := hashOf(rec.SourcePath)
@@ -305,6 +360,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if modified && p.DryRun {
 			// Report the conflict without prompting or writing.
 			change.Kind = ChangeDryRun
+			change.Conflict = true
 			updated = append(updated, rec)
 			result.Changes = append(result.Changes, change)
 			continue
@@ -556,9 +612,39 @@ func isSymlink(path string) bool {
 	return fi.Mode()&os.ModeSymlink != 0
 }
 
+// symlinkBroken reports whether path is a symlink whose target does not
+// resolve. It follows the link with os.Stat rather than checking the raw
+// Readlink value, which for a relative link would be resolved against the
+// process's cwd instead of the link's own directory.
+func symlinkBroken(path string) bool {
+	if !isSymlink(path) {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err != nil
+}
+
 func pathExists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
+}
+
+// carryVersions restores the registered version of every plugin that a reload
+// after a failed fetch could only resolve as unknown. Without the fetch there
+// is no git SHA or archive digest to fall back on (§7), yet the cache is the
+// same content those versions described — the fetchers leave it untouched on
+// failure — so the registered version is still the true one. Persisting
+// "unknown" instead would rewrite sources.json on every transient network
+// failure and report a spurious version change on the next good update.
+func carryVersions(reloaded, registered *model.Source) {
+	for _, p := range reloaded.Plugins {
+		if p.Version != version.Unknown {
+			continue
+		}
+		if old := findPluginOrNil(registered, p.Name); old != nil && old.Version != "" {
+			p.Version = old.Version
+		}
+	}
 }
 
 func findPluginOrNil(s *model.Source, name string) *model.Plugin {
@@ -598,14 +684,24 @@ func refreshedSourcesChanged(cur []*model.Source, fresh map[string]*model.Source
 		if old.ResolvedSHA != f.ResolvedSHA || old.LocalDir != f.LocalDir {
 			return true
 		}
-		if len(old.Plugins) != len(f.Plugins) {
+		// Plugins are compared as name→version sets, not positionally: the
+		// index only reflects this run's sort order, so an upstream reorder —
+		// the exact thing a marketplace or plugin list can do for free — must
+		// not force a registry rewrite, and a rename must not hide behind
+		// index alignment.
+		oldSet := make(map[string]string, len(old.Plugins))
+		for _, p := range old.Plugins {
+			oldSet[p.Name] = p.Version
+		}
+		newSet := make(map[string]string, len(f.Plugins))
+		for _, p := range f.Plugins {
+			newSet[p.Name] = p.Version
+		}
+		if len(oldSet) != len(newSet) {
 			return true
 		}
-		for i, p := range old.Plugins {
-			if i >= len(f.Plugins) {
-				return true
-			}
-			if p.Name != f.Plugins[i].Name || p.Version != f.Plugins[i].Version {
+		for name, v := range newSet {
+			if old, ok := oldSet[name]; !ok || old != v {
 				return true
 			}
 		}

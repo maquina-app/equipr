@@ -29,6 +29,9 @@ func newRemoveCmd() *cobra.Command {
 func runRemove(cmd *cobra.Command, sourceID string, opts *removeOptions) error {
 	a := newApp()
 	home := home()
+	if home == "" {
+		return errEnv("HOME is not set")
+	}
 	res, err := install.RemoveSource(install.RemoveParams{
 		Home:     home,
 		State:    a.installs,

@@ -4,13 +4,20 @@
 package fetchr
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// npmSubprocessTimeout bounds `npm pack`. The git fetcher has the same
+// bound: a hung pack (dead registry, waiting prompt) would otherwise stall
+// the CLI while the equipr lock is held.
+const npmSubprocessTimeout = 10 * time.Minute
 
 // NpmPack fetches the npm package spec (a name like "pkg", "pkg@1.2.3",
 // "@scope/pkg", an explicit "npm:<spec>", or a local directory path) into dest
@@ -24,7 +31,10 @@ func NpmPack(spec, dest string) error {
 	}
 	defer os.RemoveAll(work)
 
-	cmd := exec.Command("npm", "pack", strings.TrimPrefix(spec, "npm:"), "--json", "--pack-destination", work)
+	ctx, cancel := context.WithTimeout(context.Background(), npmSubprocessTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "npm", "pack", strings.TrimPrefix(spec, "npm:"), "--json", "--pack-destination", work)
+	cmd.WaitDelay = subprocessWaitDelay // npm's own children (prepack scripts) can outlive the kill
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("npm pack %s: %w: %s", spec, err, strings.TrimSpace(string(out)))
@@ -50,8 +60,15 @@ func NpmPack(spec, dest string) error {
 		return fmt.Errorf("npm pack %s: tarball %s: %w", spec, tarball, err)
 	}
 
-	if err := prepDest(dest); err != nil {
+	// Extract into a sibling staging dir first, then swap — see
+	// ArchiveDownload for why the previous content must survive any failure.
+	staged, err := stagedDirFor(dest)
+	if err != nil {
 		return err
 	}
-	return extractTarGz(tarball, dest)
+	if err := extractTarGz(tarball, staged); err != nil {
+		os.RemoveAll(staged)
+		return err
+	}
+	return swapStaged(dest, staged)
 }

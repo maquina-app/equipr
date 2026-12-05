@@ -386,3 +386,311 @@ func TestStatus(t *testing.T) {
 		}
 	}
 }
+
+// Regression: status checked targets with Lstat, so a symlinked install whose
+// source dir vanished from the cache — a dangling link — reported "ok" while
+// doctor flagged the same record broken-symlink.
+func TestStatusDanglingSymlinkIsMissing(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	if err := os.RemoveAll(filepath.Join(cache, "skills", "demo")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Status(st, sourcesStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, e := range entries {
+		if e.Mechanism != string(agent.MechanismSymlink) {
+			continue
+		}
+		checked++
+		if e.State != "missing" {
+			t.Errorf("%s: dangling symlink state = %s, want missing", e.Agent, e.State)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no symlink records installed; the test is not exercising anything")
+	}
+	issues, err := Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := 0
+	for _, is := range issues {
+		if is.Kind == "broken-symlink" {
+			broken++
+		}
+	}
+	if broken != checked {
+		t.Errorf("doctor broken-symlink findings = %d, want %d (one per dangling link)", broken, checked)
+	}
+}
+
+// Regression: one source whose tree cannot be reloaded used to abort the
+// whole update ("reload source %q after fetch"), blocking every other
+// source's refresh. Update must hold the broken source's records unchanged —
+// reported as refresh-failed, not acted on — and let the rest of the run
+// proceed. The held source's digest is not persisted, so `doctor` keeps
+// comparing its cache against the last good baseline.
+func TestUpdateHoldsBrokenSource(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	// Make the cache tree unreloadable without network involvement: remove
+	// .git (so no fetcher can pull) and the manifest (so Load cannot parse a
+	// source from the tree).
+	if err := os.RemoveAll(filepath.Join(cache, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(cache, "plugin.json")); err != nil {
+		t.Fatal(err)
+	}
+	// Snapshot the registry before the run: the held source's row must be
+	// untouched after, since refresh-failed sources are excluded from the
+	// digest/version persist step.
+	snapshot, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	preDigest := snapshot[0].Digest
+
+	res, err := Update(UpdateParams{
+		Home:    home,
+		State:   st,
+		Sources: sourcesStore,
+		Policy:  ConflictOverwrite,
+	})
+	if err != nil {
+		t.Fatalf("update with one broken source aborted: %v", err)
+	}
+	if len(res.Changes) == 0 {
+		t.Fatal("update reported no changes for a broken source")
+	}
+	for _, c := range res.Changes {
+		if c.Kind != ChangeRefreshFailed {
+			t.Errorf("change %s/%s@%s = %s, want refresh-failed", c.Plugin, c.Component, c.Agent, c.Kind)
+		}
+		if c.Err == "" {
+			t.Errorf("refresh-failed change has no reason: %+v", c)
+		}
+	}
+
+	// Records are held, not dropped; nothing was re-applied or lost.
+	recs, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) == 0 {
+		t.Fatal("records dropped for a held source")
+	}
+	if got := readInstalled(t, home); got != "# demo\nv1\n" {
+		t.Fatalf("installed content changed while source was held: %q", got)
+	}
+
+	// sources.json row for the held source is untouched: refresh-failed
+	// sources are excluded from the digest/version persist step, so the
+	// `doctor` baseline stays the last good one.
+	srcs, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srcs[0].Digest != preDigest {
+		t.Fatalf("held source's digest changed: %q -> %q", preDigest, srcs[0].Digest)
+	}
+}
+
+// Regression: a component removed upstream used to drop its install record
+// ("obsolete") while leaving the installed files on disk — and since
+// uninstall is manifest-driven and the source stays registered (doctor's
+// orphaned-record check never fires), no command could remove the files.
+// The record is now KEPT until an explicit uninstall, and update keeps
+// flagging it.
+func TestUpdateObsoleteKeepsRecordUntilUninstall(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	// Remove the skill upstream and commit.
+	if err := os.RemoveAll(filepath.Join(repo, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, repo, "remove skill")
+
+	res, err := Update(UpdateParams{
+		Home:    home,
+		State:   st,
+		Sources: sourcesStore,
+		Policy:  ConflictOverwrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obsolete := 0
+	for _, c := range res.Changes {
+		if c.Kind == ChangeObsolete {
+			obsolete++
+		}
+	}
+	if obsolete == 0 {
+		t.Fatalf("no obsolete changes reported: %+v", res.Changes)
+	}
+
+	// The record survived and the installed file is still on disk.
+	recs, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) == 0 {
+		t.Fatal("record dropped for an obsolete component; uninstall can no longer find it")
+	}
+	target := filepath.Join(home, ".claude", "skills", "demo")
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("installed target vanished without uninstall: %v", err)
+	}
+
+	// uninstall is the exit from this state, and it removes both.
+	if _, err := Uninstall(UninstallParams{Home: home, State: st, SourceID: "test", Plugin: "demo"}); err != nil {
+		t.Fatalf("uninstall of an obsolete component: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("target still present after uninstall: %v", err)
+	}
+	recs, _ = st.Load()
+	if len(recs) != 0 {
+		t.Fatalf("records survive uninstall: %+v", recs)
+	}
+}
+
+// Regression: under --dry-run, a locally-modified target was reported as a
+// plain "would-update", indistinguishable from a normal pending update — the
+// run's one decision-relevant warning (a local edit is about to be
+// overwritten) was invisible in the preview. Dry-run conflicts are now
+// marked (Change.Conflict, and "would-conflict" in the text report).
+func TestUpdateDryRunMarksConflict(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	// Locally modify the installed copy so its hash diverges from the record.
+	mustWrite(t, filepath.Join(home, ".claude", "skills", "demo", "SKILL.md"), "# demo\nEDITED\n")
+
+	res, err := Update(UpdateParams{
+		Home:    home,
+		State:   st,
+		Sources: sourcesStore,
+		DryRun:  true, // no policy callback: prompt must not be needed
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marked *Change
+	for i, c := range res.Changes {
+		if c.Agent == "claude-code" {
+			marked = &res.Changes[i]
+		}
+	}
+	if marked == nil {
+		t.Fatal("no dry-run change for the modified claude-code target")
+	}
+	if marked.Kind != ChangeDryRun {
+		t.Fatalf("dry-run change kind = %s, want would-update", marked.Kind)
+	}
+	if !marked.Conflict {
+		t.Fatal("dry-run change for the locally-modified target is not marked Conflict")
+	}
+
+	// The local edit is untouched and the prompt never ran.
+	if got := readInstalled(t, home); got != "# demo\nEDITED\n" {
+		t.Fatalf("dry-run clobbered the local edit: %q", got)
+	}
+}
+
+// refreshedSourcesChanged compares plugins as name→version sets, not by list
+// index: an upstream reorder must not rewrite sources.json (harmless churn
+// that dates files and can race other writers), and a rename must not hide
+// behind index alignment.
+func TestRefreshedSourcesChangedComparesByName(t *testing.T) {
+	reordered := func(ps []*model.Plugin) []*model.Plugin {
+		return []*model.Plugin{ps[1], ps[0]}
+	}
+	cur := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "a", Version: "1.0.0"}, {Name: "b", Version: "2.0.0"},
+	}}
+	fresh := &model.Source{ID: "s", Digest: "d1", Plugins: reordered(cur.Plugins)}
+
+	if refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": fresh}) {
+		t.Fatal("an upstream plugin reorder was treated as a registry change")
+	}
+
+	// A rename is a real change, in either position.
+	renamed := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "c", Version: "2.0.0"}, {Name: "b", Version: "2.0.0"},
+	}}
+	if !refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": renamed}) {
+		t.Fatal("an upstream plugin rename hid behind index alignment")
+	}
+
+	// A new and a removed plugin are real changes too.
+	added := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "a", Version: "1.0.0"}, {Name: "b", Version: "2.0.0"}, {Name: "c", Version: "1.0.0"},
+	}}
+	if !refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": added}) {
+		t.Fatal("an added plugin was not detected")
+	}
+	dropped := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "a", Version: "2.0.0"}, {Name: "c", Version: "1.0.0"},
+	}}
+	if !refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": dropped}) {
+		t.Fatal("a removed plugin was not detected")
+	}
+}
+
+// Regression: when a refetch failed, update reloaded the unchanged cache with
+// an empty SHA, so every plugin whose version comes from the git SHA (no
+// version in plugin.json — the common case for a skills repo) resolved to
+// "unknown", and that degraded version was persisted to sources.json and
+// reported as the new version. One transient network failure rewrote the
+// registry; the next good update then reported a spurious unknown→SHA change.
+func TestUpdateFetchFailureKeepsSHAVersion(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	mustWrite(t, filepath.Join(repo, "plugin.json"), `{"name":"demo"}`)
+	mustWrite(t, filepath.Join(repo, "skills", "demo", "SKILL.md"), "# demo\n")
+	commitAll(t, repo, "init")
+
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+	sha, err := fetchr.GitHeadSHA(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The remote becomes unreachable: the pull fails, the cache is intact.
+	if err := os.Rename(repo, repo+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Update(UpdateParams{Home: home, State: st, Sources: sourcesStore, Policy: ConflictSkip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range res.Changes {
+		if c.Err == "" {
+			t.Errorf("change %+v does not report the failed fetch", c)
+		}
+		if c.NewVersion != sha {
+			t.Errorf("new version = %q after a failed fetch, want the cached HEAD %q", c.NewVersion, sha)
+		}
+	}
+	srcs, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := srcs[0].Plugins[0].Version; v != sha {
+		t.Errorf("persisted version = %q after a failed fetch, want %q", v, sha)
+	}
+}

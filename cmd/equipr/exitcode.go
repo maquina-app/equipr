@@ -16,8 +16,10 @@ const (
 	ExitError = 1
 	// ExitNotFound is a missing source, plugin, component, or nothing to uninstall.
 	ExitNotFound = 2
-	// ExitConflict is a --on-conflict=fail abort or a declined overwrite that
-	// stopped the operation.
+	// ExitConflict is a refusal to overwrite (errcode.ErrConflict): a
+	// --on-conflict=fail abort, a git-tracked project .mcp.json, or an add whose
+	// source id is taken by another origin. A declined overwrite is not here:
+	// the run treats it as "skip" and continues (exit 0).
 	ExitConflict = 3
 	// ExitEnv is an environment/usage problem (e.g. HOME unset, no agents detected).
 	ExitEnv = 4

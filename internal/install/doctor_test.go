@@ -5,7 +5,10 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/maquina-app/equipr/internal/agent"
+	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/source"
+	"github.com/maquina-app/equipr/internal/state"
 )
 
 // TestDoctorOrphanedRecord covers the Phase 5 DoD case: after `equipr remove`
@@ -199,5 +202,142 @@ func TestUpdatePersistsFreshDigest(t *testing.T) {
 		if is.Kind == "modified-cache" {
 			t.Errorf("stale digest after update: %s", is.Detail)
 		}
+	}
+}
+
+// Regression: doctor never validated MCP records against the agent config —
+// only `status` did, and only status is diagnostic for "the key we wrote is
+// gone". A user (or another tool) removing the server key left the record
+// looking healthy to doctor forever. A missing key is now a missing-mcp
+// finding; absent only when the config dir itself is gone (that is already
+// its own vanished-config-dir finding).
+func TestDoctorFlagsMissingMCPServer(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	_, sourcesStore, st, home := newUpdateHarness(t, repo)
+
+	cfgPath := filepath.Join(home, ".claude.json")
+	if err := os.WriteFile(cfgPath, []byte(`{"other":1}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := &state.InstallRecord{
+		ID:            "test/demo/server@claude-code",
+		SourceID:      "test",
+		Plugin:        "demo",
+		Component:     "server",
+		ComponentType: model.ComponentMCP,
+		Agent:         "claude-code",
+		Mechanism:     string(agent.MechanismConfig),
+		Target:        cfgPath,
+	}
+	if err := st.Save([]*state.InstallRecord{rec}); err != nil {
+		t.Fatal(err)
+	}
+
+	issues, err := Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, is := range issues {
+		if is.Kind == "missing-mcp" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing-mcp not reported while the config lacks the key: %+v", issues)
+	}
+
+	// The key present means healthy again.
+	merged, err := agent.ByID(agent.ClaudeCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := merged.InstallMCP(agent.User(home), model.MCPEntry{Name: "server", Command: "echo"}); err != nil {
+		t.Fatal(err)
+	}
+	issues, err = Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, is := range issues {
+		if is.Kind == "missing-mcp" {
+			t.Errorf("missing-mcp reported despite the key being present: %+v", is)
+		}
+	}
+
+	// A vanished config dir means vanished-config-dir only, no double report.
+	if err := os.Remove(cfgPath); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(filepath.Join(home, ".claude")); err != nil {
+		t.Fatal(err)
+	}
+	issues, err = Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kinds := map[string]int{}
+	for _, is := range issues {
+		kinds[is.Kind]++
+	}
+	if kinds["missing-mcp"] != 0 {
+		t.Errorf("missing-mcp stacked on vanished-config-dir: %+v", issues)
+	}
+	if kinds["vanished-config-dir"] != 1 {
+		t.Errorf("vanished-config-dir missing: %+v", issues)
+	}
+}
+
+// Regression: the missing-mcp check used a delimited text search, so a server
+// whose key was gone still counted as present whenever its name appeared
+// anywhere else in the file — and ~/.claude.json is full of such places: other
+// projects' own mcpServers maps, URLs ("api.github.com" contains the token
+// "github"), paths. Doctor stayed quiet on exactly the case it exists for.
+func TestDoctorMissingMCPIgnoresNameElsewhereInConfig(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	_, sourcesStore, st, home := newUpdateHarness(t, repo)
+
+	cfgPath := filepath.Join(home, ".claude.json")
+	cfg := `{
+  "mcpServers": {"other": {"command": "x", "args": ["https://api.github.com"]}},
+  "projects": {"/work/app": {"mcpServers": {"github": {"command": "y"}}}}
+}`
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := &state.InstallRecord{
+		ID:            "test/demo/github@claude-code",
+		SourceID:      "test",
+		Plugin:        "demo",
+		Component:     "github",
+		ComponentType: model.ComponentMCP,
+		Agent:         "claude-code",
+		Mechanism:     string(agent.MechanismConfig),
+		Target:        cfgPath,
+	}
+	if err := st.Save([]*state.InstallRecord{rec}); err != nil {
+		t.Fatal(err)
+	}
+
+	issues, err := Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, is := range issues {
+		if is.Kind == "missing-mcp" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing-mcp not reported: the top-level key is gone, the name only survives elsewhere: %+v", issues)
+	}
+
+	entries, err := Status(st, sourcesStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].State != "missing" {
+		t.Errorf("status = %+v, want the MCP record missing", entries)
 	}
 }

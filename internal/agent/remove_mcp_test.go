@@ -155,3 +155,39 @@ func TestRemoveMCPAbsentIsNoop(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+// HasMCP must see exactly what InstallMCP writes and RemoveMCP deletes, for
+// every agent's root key and format — including a dotted reverse-DNS name,
+// which is a quoted TOML key and an escaped JSON path segment.
+func TestHasMCPTracksInstallAndRemove(t *testing.T) {
+	for _, a := range All() {
+		t.Run(string(a.ID), func(t *testing.T) {
+			home := t.TempDir()
+			path := a.MCPConfigPath(home)
+			name := "io.github.acme"
+			if a.HasMCP(path, name) {
+				t.Fatal("present before install (file does not exist)")
+			}
+			if _, err := a.InstallMCP(User(home), model.MCPEntry{Name: name, Command: "echo"}); err != nil {
+				t.Fatal(err)
+			}
+			if !a.HasMCP(path, name) {
+				t.Fatalf("not present after install:\n%s", readOrEmpty(path))
+			}
+			if a.HasMCP(path, "io") {
+				t.Error("a prefix of the dotted name must not count as present")
+			}
+			if err := a.RemoveMCP(User(home), name); err != nil {
+				t.Fatal(err)
+			}
+			if a.HasMCP(path, name) {
+				t.Fatalf("still present after remove:\n%s", readOrEmpty(path))
+			}
+		})
+	}
+}
+
+func readOrEmpty(path string) string {
+	b, _ := os.ReadFile(filepath.Clean(path))
+	return string(b)
+}

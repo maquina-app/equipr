@@ -1,8 +1,6 @@
 package install
 
 import (
-	"os"
-
 	"github.com/maquina-app/equipr/internal/agent"
 	"github.com/maquina-app/equipr/internal/config"
 	"github.com/maquina-app/equipr/internal/model"
@@ -74,13 +72,17 @@ func StatusIn(scope agent.Scope, st *state.Store, src *config.SourcesStore) ([]S
 func recordState(r *state.InstallRecord) string {
 	switch r.ComponentType {
 	case model.ComponentMCP:
-		// Present if the target config still contains the server name.
-		if mcpEntryPresent(r.Target, r.Component) {
+		// Present if the agent config still declares the server key.
+		if mcpEntryPresent(r) {
 			return "ok"
 		}
 		return "missing"
 	default:
-		if !pathExists(r.Target) {
+		// pathExists uses Lstat, so a dangling symlink (its source dir gone
+		// from the cache) would count as present and report ok while doctor
+		// flags it broken. A link that resolves to nothing is missing as far
+		// as the agent is concerned.
+		if !pathExists(r.Target) || symlinkBroken(r.Target) {
 			return "missing"
 		}
 		if r.Mechanism == string(agent.MechanismSymlink) {
@@ -98,42 +100,15 @@ func recordState(r *state.InstallRecord) string {
 	}
 }
 
-// mcpEntryPresent reports whether the config file at path still contains a
-// reference to the named MCP server. This is intentionally a light text check
-// (status is advisory, not authoritative parsing).
-func mcpEntryPresent(path, name string) bool {
-	raw, err := os.ReadFile(path)
+// mcpEntryPresent reports whether the record's agent config still declares
+// its MCP server under the agent's root key. It is a real key lookup, not a
+// text search: doctor turns a false answer into a finding and exit 5, and a
+// server's name routinely survives elsewhere in the file (per-project
+// mcpServers maps in ~/.claude.json, URLs, paths) after its own key is gone.
+func mcpEntryPresent(r *state.InstallRecord) bool {
+	a, err := agent.ByID(agent.ID(r.Agent))
 	if err != nil {
 		return false
 	}
-	// Search the raw file for a name token delimited by the config-specific
-	// quoting. A naive substring match is good enough for advisory status.
-	return containsToken(string(raw), name)
-}
-
-func containsToken(haystack, needle string) bool {
-	n := len(needle)
-	if n == 0 {
-		return false
-	}
-	for i := 0; i+n <= len(haystack); i++ {
-		if haystack[i:i+n] != needle {
-			continue
-		}
-		prevOK := i == 0 || isDelim(haystack[i-1])
-		next := i + n
-		nextOK := next == len(haystack) || isDelim(haystack[next])
-		if prevOK && nextOK {
-			return true
-		}
-	}
-	return false
-}
-
-func isDelim(b byte) bool {
-	switch b {
-	case '"', '\'', '[', ']', '{', '}', ':', ',', '.', '\n', '\t', ' ', '=':
-		return true
-	}
-	return false
+	return a.HasMCP(r.Target, r.Component)
 }
