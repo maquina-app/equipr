@@ -78,3 +78,40 @@ func TestFailedAddCleansItsCacheDir(t *testing.T) {
 		t.Errorf("leftover junk survived the fresh add: %s", filepath.Join(dest, "junk.txt"))
 	}
 }
+
+// Regression: the failed-add cleanup also fired when re-adding an origin that
+// was already registered — the normal refresh path. An upstream that broke its
+// manifest made the re-add fail, and the cleanup deleted the registered
+// source's cache, leaving every symlinked install (opencode, pi) dangling and
+// the source unreloadable by update. Only a cache dir the failed add brought
+// into being may be removed.
+func TestFailedReAddKeepsRegisteredCache(t *testing.T) {
+	home := fakeEnv(t)
+	origin := makeGitFixture(t)
+	if _, err := execute(t, "add", origin); err != nil {
+		t.Fatal(err)
+	}
+	id := source.IDFromOrigin(origin)
+	if out, err := execute(t, "install", id+"/demo", "--yes", "-a", "opencode"); err != nil {
+		t.Fatalf("install: %v\n%s", err, out)
+	}
+	installed := filepath.Join(home, ".config", "opencode", "skills", "demo", "SKILL.md")
+	if _, err := os.Stat(installed); err != nil {
+		t.Fatalf("symlinked skill not readable after install: %v", err)
+	}
+
+	// Upstream drops its manifest; the re-add (a refresh) must fail...
+	runGit(t, origin, "rm", "-q", "plugin.json")
+	runGit(t, origin, "-c", "user.email=t@e.dev", "-c", "user.name=t", "commit", "-qm", "break")
+	if _, err := execute(t, "add", origin); err == nil {
+		t.Fatal("re-add of a manifest-less upstream should fail")
+	}
+
+	// ...without destroying what the registered source's installs depend on.
+	if _, err := os.Stat(cacheDestFor(t, origin)); err != nil {
+		t.Fatalf("failed re-add removed the registered source's cache: %v", err)
+	}
+	if _, err := os.Stat(installed); err != nil {
+		t.Fatalf("symlinked install no longer resolves after a failed re-add: %v", err)
+	}
+}

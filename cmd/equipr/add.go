@@ -51,10 +51,18 @@ func runAdd(cmd *cobra.Command, origin, ref string) error {
 	// origin against borrowed content. (The authoritative check runs again
 	// under the equipr lock after the fetch.) A --ref repin keeps the origin,
 	// so it is never a collision.
+	//
+	// Whether the ID is already registered also decides cleanup below: a
+	// failed add removes only a cache dir it brought into being, never the
+	// cache of a registered source being refreshed. If the registry cannot be
+	// read, assume registered — keeping a dir is recoverable, deleting one is
+	// not.
+	registered := true
 	if list, err := a.allSources(); err == nil {
 		if coll := collidingSource(list, id, o.Raw); coll != nil {
 			return sourceIDConflict(id, coll)
 		}
+		registered = findSourceOrNil(list, id) != nil
 	}
 	sourcesDir := filepath.Join(a.paths.CacheDir, "sources")
 	dest := filepath.Join(sourcesDir, id)
@@ -101,19 +109,26 @@ func runAdd(cmd *cobra.Command, origin, ref string) error {
 	}
 
 	// A /tree/<ref>/<path> URL cannot be split without knowing the repo's real
-	// refs, so it is resolved now that the clone exists. A tree we fetched but
-	// cannot use is poison for the next add of the same ID: Fetch treats any
-	// existing dest as a cloneable repo and git-pulls it — every failure from
-	// here on cleans the dest up first.
+	// refs, so it is resolved now that the clone exists. A tree fetched for a
+	// new ID that turns out unusable is poison for the next add of that ID
+	// (Fetch would git-pull it), so it is removed on the way out. A registered
+	// source's cache is never removed here: re-add is its refresh path,
+	// symlinked installs (opencode, pi) point into it, and an upstream that
+	// broke its manifest must not take the user's installed skills with it.
+	discard := func() {
+		if !registered {
+			os.RemoveAll(dest)
+		}
+	}
 	if err := o.ResolveTree(dest, fetchr.GitRefExists, fetchr.GitDefaultBranch(dest)); err != nil {
-		os.RemoveAll(dest) // under the cache lock, before releasing it
+		discard() // under the cache lock, before releasing it
 		unlockCache()
 		return err
 	}
 
 	src, err := source.Load(dest, o, id, sha)
 	if err != nil {
-		os.RemoveAll(dest) // under the cache lock, before releasing it
+		discard() // under the cache lock, before releasing it
 		unlockCache()
 		return err
 	}
