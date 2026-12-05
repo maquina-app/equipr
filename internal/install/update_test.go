@@ -522,3 +522,47 @@ func TestUpdateObsoleteKeepsRecordUntilUninstall(t *testing.T) {
 		t.Fatalf("records survive uninstall: %+v", recs)
 	}
 }
+
+// Regression: under --dry-run, a locally-modified target was reported as a
+// plain "would-update", indistinguishable from a normal pending update — the
+// run's one decision-relevant warning (a local edit is about to be
+// overwritten) was invisible in the preview. Dry-run conflicts are now
+// marked (Change.Conflict, and "would-conflict" in the text report).
+func TestUpdateDryRunMarksConflict(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	// Locally modify the installed copy so its hash diverges from the record.
+	mustWrite(t, filepath.Join(home, ".claude", "skills", "demo", "SKILL.md"), "# demo\nEDITED\n")
+
+	res, err := Update(UpdateParams{
+		Home:    home,
+		State:   st,
+		Sources: sourcesStore,
+		DryRun:  true, // no policy callback: prompt must not be needed
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marked *Change
+	for i, c := range res.Changes {
+		if c.Agent == "claude-code" {
+			marked = &res.Changes[i]
+		}
+	}
+	if marked == nil {
+		t.Fatal("no dry-run change for the modified claude-code target")
+	}
+	if marked.Kind != ChangeDryRun {
+		t.Fatalf("dry-run change kind = %s, want would-update", marked.Kind)
+	}
+	if !marked.Conflict {
+		t.Fatal("dry-run change for the locally-modified target is not marked Conflict")
+	}
+
+	// The local edit is untouched and the prompt never ran.
+	if got := readInstalled(t, home); got != "# demo\nEDITED\n" {
+		t.Fatalf("dry-run clobbered the local edit: %q", got)
+	}
+}

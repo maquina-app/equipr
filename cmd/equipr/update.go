@@ -141,7 +141,12 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 		case install.ChangeObsolete:
 			outf(cmd, "  obsolete  %s/%s %s@%s no longer in source; record kept — run `equipr uninstall %s/%s` to remove the files\n", c.SourceID, c.Plugin, c.Component, c.Agent, c.Plugin, c.Component)
 		case install.ChangeDryRun:
-			outf(cmd, "  would     %s/%s %s@%s (%s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
+			if c.Conflict {
+				outf(cmd, "  would-conflict %s/%s %s@%s (%s) — local change, needs --on-conflict\n",
+					c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
+			} else {
+				outf(cmd, "  would     %s/%s %s@%s (%s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
+			}
 		case install.ChangeRefreshFailed:
 			outf(cmd, "  refresh-failed  %s/%s %s@%s %s\n", c.SourceID, c.Plugin, c.Component, c.Agent, c.Err)
 		}

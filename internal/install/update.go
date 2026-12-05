@@ -95,6 +95,11 @@ type Change struct {
 	// its tree could not be reloaded (ChangeRefreshFailed). Empty in the
 	// normal case.
 	Err string `json:"error,omitempty"`
+	// Conflict marks a change that involves a locally-modified target. Under
+	// --dry-run the generic would-update kind would otherwise hide that the
+	// run intends to overwrite a local edit — the single piece of information
+	// the user most needs before deciding to proceed.
+	Conflict bool `json:"conflict,omitempty"`
 }
 
 // UpdateParams configures an update run.
@@ -351,6 +356,7 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if modified && p.DryRun {
 			// Report the conflict without prompting or writing.
 			change.Kind = ChangeDryRun
+			change.Conflict = true
 			updated = append(updated, rec)
 			result.Changes = append(result.Changes, change)
 			continue
