@@ -104,6 +104,29 @@ func (a *Agent) RemoveMCP(scope Scope, name string) error {
 	return writeConfigAtomic(path, out)
 }
 
+// HasMCP reports whether the MCP config file at path declares the named server
+// under this agent's root key — the exact key InstallMCP writes and RemoveMCP
+// deletes. A bare text search is not enough: ~/.claude.json also holds
+// per-project mcpServers maps, URLs, and paths, so a server's name routinely
+// appears there after its own key is gone. A missing or unreadable file holds
+// nothing.
+func (a *Agent) HasMCP(path, name string) bool {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return false
+	}
+	switch a.ID {
+	case ClaudeCode, Pi:
+		return mcpmerge.HasJSON(raw, "mcpServers."+mcpmerge.EscapeJSONPath(name))
+	case OpenCode:
+		return mcpmerge.HasJSON(raw, "mcp."+mcpmerge.EscapeJSONPath(name))
+	case Codex:
+		return mcpmerge.HasTOMLTable(raw, codexHeader(name))
+	default:
+		return false
+	}
+}
+
 // writeConfigAtomic replaces an agent's config file via a temp file in the same
 // directory plus a rename, so an interrupted write can never leave the user
 // with a truncated ~/.claude.json or config.toml. An existing file keeps its

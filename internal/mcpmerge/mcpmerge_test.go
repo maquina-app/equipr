@@ -305,3 +305,39 @@ func TestDeleteTOMLTableAbsentIsNoop(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestHasJSON(t *testing.T) {
+	doc := []byte(`{"mcpServers":{"a.b":{"command":"x"}},"projects":{"/p":{"mcpServers":{"c":{}}}},"url":"https://c.example"}`)
+	cases := []struct {
+		path string
+		want bool
+	}{
+		{"mcpServers." + EscapeJSONPath("a.b"), true},
+		{"mcpServers." + EscapeJSONPath("a"), false},
+		{"mcpServers." + EscapeJSONPath("c"), false}, // only nested under projects
+	}
+	for _, c := range cases {
+		if got := HasJSON(doc, c.path); got != c.want {
+			t.Errorf("HasJSON(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+	if HasJSON([]byte(`{not json`), "mcpServers.a") {
+		t.Error("HasJSON on invalid JSON should be false")
+	}
+	if HasJSON(nil, "mcpServers.a") {
+		t.Error("HasJSON on an empty document should be false")
+	}
+}
+
+func TestHasTOMLTable(t *testing.T) {
+	doc := []byte("# demo = 1\n[mcp_servers.\"io.github.acme\"]\ncommand = \"x\"\n\n[other]\nkey = \"demo\"\n")
+	if !HasTOMLTable(doc, "[mcp_servers."+TomlKey("io.github.acme")+"]") {
+		t.Error("quoted dotted server table not found")
+	}
+	if HasTOMLTable(doc, "[mcp_servers."+TomlKey("demo")+"]") {
+		t.Error("a name in a comment or value must not count as a table")
+	}
+	if HasTOMLTable(doc, "[mcp_servers."+TomlKey("io")+"]") {
+		t.Error("a prefix segment of a quoted key must not count")
+	}
+}

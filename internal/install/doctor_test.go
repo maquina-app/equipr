@@ -287,3 +287,57 @@ func TestDoctorFlagsMissingMCPServer(t *testing.T) {
 		t.Errorf("vanished-config-dir missing: %+v", issues)
 	}
 }
+
+// Regression: the missing-mcp check used a delimited text search, so a server
+// whose key was gone still counted as present whenever its name appeared
+// anywhere else in the file — and ~/.claude.json is full of such places: other
+// projects' own mcpServers maps, URLs ("api.github.com" contains the token
+// "github"), paths. Doctor stayed quiet on exactly the case it exists for.
+func TestDoctorMissingMCPIgnoresNameElsewhereInConfig(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	_, sourcesStore, st, home := newUpdateHarness(t, repo)
+
+	cfgPath := filepath.Join(home, ".claude.json")
+	cfg := `{
+  "mcpServers": {"other": {"command": "x", "args": ["https://api.github.com"]}},
+  "projects": {"/work/app": {"mcpServers": {"github": {"command": "y"}}}}
+}`
+	if err := os.WriteFile(cfgPath, []byte(cfg), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	rec := &state.InstallRecord{
+		ID:            "test/demo/github@claude-code",
+		SourceID:      "test",
+		Plugin:        "demo",
+		Component:     "github",
+		ComponentType: model.ComponentMCP,
+		Agent:         "claude-code",
+		Mechanism:     string(agent.MechanismConfig),
+		Target:        cfgPath,
+	}
+	if err := st.Save([]*state.InstallRecord{rec}); err != nil {
+		t.Fatal(err)
+	}
+
+	issues, err := Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, is := range issues {
+		if is.Kind == "missing-mcp" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing-mcp not reported: the top-level key is gone, the name only survives elsewhere: %+v", issues)
+	}
+
+	entries, err := Status(st, sourcesStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].State != "missing" {
+		t.Errorf("status = %+v, want the MCP record missing", entries)
+	}
+}

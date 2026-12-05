@@ -103,7 +103,7 @@ func Doctor(p DoctorParams) ([]DoctorIssue, error) {
 		// removed the server key since the install. Only check while the
 		// agent's config dir still exists — a vanished dir is already its own
 		// finding above, and there is no second issue to stack on it.
-		if r.ComponentType == model.ComponentMCP && dirExists(cfgDir) && !mcpEntryPresent(r.Target, r.Component) {
+		if r.ComponentType == model.ComponentMCP && dirExists(cfgDir) && !mcpEntryPresent(r) {
 			issues = append(issues, DoctorIssue{
 				Kind:   "missing-mcp",
 				Record: r,
