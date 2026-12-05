@@ -386,3 +386,77 @@ func TestStatus(t *testing.T) {
 		}
 	}
 }
+
+// Regression: one source whose tree cannot be reloaded used to abort the
+// whole update ("reload source %q after fetch"), blocking every other
+// source's refresh. Update must hold the broken source's records unchanged —
+// reported as refresh-failed, not acted on — and let the rest of the run
+// proceed. The held source's digest is not persisted, so `doctor` keeps
+// comparing its cache against the last good baseline.
+func TestUpdateHoldsBrokenSource(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	// Make the cache tree unreloadable without network involvement: remove
+	// .git (so no fetcher can pull) and the manifest (so Load cannot parse a
+	// source from the tree).
+	if err := os.RemoveAll(filepath.Join(cache, ".git")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(cache, "plugin.json")); err != nil {
+		t.Fatal(err)
+	}
+	// Snapshot the registry before the run: the held source's row must be
+	// untouched after, since refresh-failed sources are excluded from the
+	// digest/version persist step.
+	snapshot, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	preDigest := snapshot[0].Digest
+
+	res, err := Update(UpdateParams{
+		Home:    home,
+		State:   st,
+		Sources: sourcesStore,
+		Policy:  ConflictOverwrite,
+	})
+	if err != nil {
+		t.Fatalf("update with one broken source aborted: %v", err)
+	}
+	if len(res.Changes) == 0 {
+		t.Fatal("update reported no changes for a broken source")
+	}
+	for _, c := range res.Changes {
+		if c.Kind != ChangeRefreshFailed {
+			t.Errorf("change %s/%s@%s = %s, want refresh-failed", c.Plugin, c.Component, c.Agent, c.Kind)
+		}
+		if c.Err == "" {
+			t.Errorf("refresh-failed change has no reason: %+v", c)
+		}
+	}
+
+	// Records are held, not dropped; nothing was re-applied or lost.
+	recs, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) == 0 {
+		t.Fatal("records dropped for a held source")
+	}
+	if got := readInstalled(t, home); got != "# demo\nv1\n" {
+		t.Fatalf("installed content changed while source was held: %q", got)
+	}
+
+	// sources.json row for the held source is untouched: refresh-failed
+	// sources are excluded from the digest/version persist step, so the
+	// `doctor` baseline stays the last good one.
+	srcs, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if srcs[0].Digest != preDigest {
+		t.Fatalf("held source's digest changed: %q -> %q", preDigest, srcs[0].Digest)
+	}
+}

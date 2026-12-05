@@ -72,6 +72,12 @@ const (
 	ChangeObsolete ChangeKind = "obsolete"
 	// ChangeDryRun means the update is in --dry-run mode; nothing was written.
 	ChangeDryRun ChangeKind = "would-update"
+	// ChangeRefreshFailed means the source could not be reloaded after its
+	// fetch (or the whole fetch failed and the tree is unusable). Its records
+	// are kept unchanged — nothing is re-applied for it — and `doctor` still
+	// checks the cache against the last good digest. Reported per record so
+	// one broken source is visible without aborting the other sources' update.
+	ChangeRefreshFailed ChangeKind = "refresh-failed"
 )
 
 // Change describes one recorded component's outcome during update.
@@ -83,6 +89,11 @@ type Change struct {
 	Kind       ChangeKind `json:"kind"`
 	OldVersion string     `json:"old_version"`
 	NewVersion string     `json:"new_version"`
+	// Err carries the reason a change could not reflect fresh source content:
+	// the source's refetch failed (change processed from the cached copy), or
+	// its tree could not be reloaded (ChangeRefreshFailed). Empty in the
+	// normal case.
+	Err string `json:"error,omitempty"`
 }
 
 // UpdateParams configures an update run.
@@ -158,6 +169,8 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 	fresh := map[string]*model.Source{} // reloaded source per fetched ID
 	refreshed := map[string]bool{}
 	result := &UpdateResult{}
+	broken := map[string]error{}      // id → why its tree could not be reloaded
+	fetchFailed := map[string]error{} // id → why its refetch fell back to the cache
 	for _, id := range sortedKeys(needed) {
 		s, ok := sourcesByID[id]
 		if !ok {
@@ -172,7 +185,10 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if err != nil {
 			// Cannot fetch fresh content; fall back to re-scanning the local
 			// dir as-is so already-present records can still be reconciled.
+			// The failure is not silent: it is reported on every affected
+			// change, so a stale tree is never presented as freshly updated.
 			sha, localDir = s.ResolvedSHA, s.LocalDir
+			fetchFailed[id] = err
 		}
 		if s.Ref != "" && sha != "" && sha != s.ResolvedSHA {
 			result.Moved = append(result.Moved, RefMove{SourceID: id, Ref: s.Ref, From: s.ResolvedSHA, To: sha})
@@ -184,7 +200,12 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		o := originOf(s)
 		reloaded, err := source.Load(localDir, o, s.ID, sha)
 		if err != nil {
-			return nil, fmt.Errorf("reload source %q after fetch: %w", s.ID, err)
+			// An unreadable source must not abort the update for every other
+			// source: hold its records unchanged (reported below) and let the
+			// rest of the run proceed. Its digest is not persisted, so `doctor`
+			// still compares it against the last good baseline.
+			broken[id] = fmt.Errorf("reload source %q after fetch: %w", s.ID, err)
+			continue
 		}
 		if s.Ref != "" {
 			reloaded.Ref, reloaded.ResolvedSHA = s.Ref, sha
@@ -243,6 +264,20 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		}
 		if freshPlugin != nil {
 			change.NewVersion = freshPlugin.Version
+		}
+		if ferr, had := fetchFailed[rec.SourceID]; had && ferr != nil {
+			change.Err = fmt.Sprintf("fetch failed (processed from cached copy): %v", ferr)
+		}
+
+		if berr, held := broken[rec.SourceID]; held {
+			// Source could not be reloaded: keep the record and its files as-is.
+			change.Kind = ChangeRefreshFailed
+			if berr != nil {
+				change.Err = berr.Error()
+			}
+			updated = append(updated, rec)
+			result.Changes = append(result.Changes, change)
+			continue
 		}
 
 		if freshSrc == nil || freshPlugin == nil {

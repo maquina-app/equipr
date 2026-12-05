@@ -142,6 +142,18 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 			outf(cmd, "  obsolete  %s/%s %s@%s no longer in source; record dropped\n", c.SourceID, c.Plugin, c.Component, c.Agent)
 		case install.ChangeDryRun:
 			outf(cmd, "  would     %s/%s %s@%s (%s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
+		case install.ChangeRefreshFailed:
+			outf(cmd, "  refresh-failed  %s/%s %s@%s %s\n", c.SourceID, c.Plugin, c.Component, c.Agent, c.Err)
+		}
+	}
+	// Surface fetch fallbacks once per affected source: a source processed
+	// from its cached copy after a failed fetch is real information, not
+	// silence (see the Change.Err field).
+	reported := map[string]bool{}
+	for _, c := range res.Changes {
+		if c.Kind != install.ChangeRefreshFailed && c.Err != "" && !reported[c.SourceID] {
+			reported[c.SourceID] = true
+			outf(cmd, "  note      %s: %s\n", c.SourceID, c.Err)
 		}
 	}
 	outf(cmd, "  %d up-to-date, %d applied, %d conflict, %d skipped, %d obsolete%s\n",
@@ -150,7 +162,7 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 		counts[install.ChangeConflict],
 		counts[install.ChangeConflictSkipped],
 		counts[install.ChangeObsolete],
-		dryTail(dryRun, counts[install.ChangeDryRun]),
+		dryTail(dryRun, counts[install.ChangeDryRun]+counts[install.ChangeRefreshFailed]),
 	)
 }
 
