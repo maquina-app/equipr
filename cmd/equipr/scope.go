@@ -36,7 +36,10 @@ func (o *scopeOptions) resolve(cmd *cobra.Command, home string) (agent.Scope, er
 			return agent.Scope{}, fmt.Errorf("--root only applies with --scope project")
 		}
 		if home == "" {
-			return agent.Scope{}, fmt.Errorf("HOME is not set")
+			// Exit 4, the documented environment code: user scope resolves
+			// every agent path under the home dir, so without one nothing can
+			// be placed or removed safely (project scope does not need it).
+			return agent.Scope{}, errEnv("HOME is not set")
 		}
 		return agent.User(home), nil
 	case agent.ScopeProject:

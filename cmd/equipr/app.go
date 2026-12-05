@@ -64,10 +64,14 @@ func (a *app) allSources() ([]*model.Source, error) {
 	return a.sources.Load()
 }
 
-// home returns the effective $HOME for install operations. Tests set HOME to a
-// temp dir; we also honor it directly.
+// home returns the effective home dir for install operations. os.UserHomeDir
+// resolves the platform-appropriate variable: $HOME on Unix, USERPROFILE on
+// Windows — HOME alone left the shipped windows builds broken (bare
+// cmd/PowerShell do not export HOME). An empty result means "unset", which
+// callers surface as a loud environment error (exit 4) rather than silently
+// resolving agent config paths relative to the cwd.
 func home() string {
-	if h := os.Getenv("HOME"); h != "" {
+	if h, err := os.UserHomeDir(); err == nil && h != "" {
 		return h
 	}
 	return ""
