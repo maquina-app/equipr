@@ -50,8 +50,15 @@ func NpmPack(spec, dest string) error {
 		return fmt.Errorf("npm pack %s: tarball %s: %w", spec, tarball, err)
 	}
 
-	if err := prepDest(dest); err != nil {
+	// Extract into a sibling staging dir first, then swap — see
+	// ArchiveDownload for why the previous content must survive any failure.
+	staged, err := stagedDirFor(dest)
+	if err != nil {
 		return err
 	}
-	return extractTarGz(tarball, dest)
+	if err := extractTarGz(tarball, staged); err != nil {
+		os.RemoveAll(staged)
+		return err
+	}
+	return swapStaged(dest, staged)
 }

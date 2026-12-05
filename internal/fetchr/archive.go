@@ -81,13 +81,47 @@ func ArchiveDownload(url, dest string) (string, error) {
 		}
 	}
 
-	if err := prepDest(dest); err != nil {
+	// Extract into a sibling staging dir first, then swap it into place. The
+	// extraction path can fail for many reasons mid-stream (traversal refusal,
+	// truncated archive, size caps), and failing after wiping dest would
+	// violate the contract the re-fetch fallback relies on: dest must keep
+	// its previous content unless the new one extracted completely.
+	staged, err := stagedDirFor(dest)
+	if err != nil {
 		return "", err
 	}
-	if err := extract(tmp.Name(), dest); err != nil {
+	if err := extract(tmp.Name(), staged); err != nil {
+		os.RemoveAll(staged)
+		return "", err
+	}
+	if err := swapStaged(dest, staged); err != nil {
+		os.RemoveAll(staged)
 		return "", err
 	}
 	return digest, nil
+}
+
+// stagedDirFor creates the staging dir for dest: a fresh sibling directory
+// whose parent (dest's owner dir) is created first, since the fetcher can run
+// into a cache layout where the sources dir does not exist yet.
+func stagedDirFor(dest string) (string, error) {
+	if err := os.MkdirAll(filepath.Dir(dest), 0o755); err != nil {
+		return "", err
+	}
+	return os.MkdirTemp(filepath.Dir(dest), filepath.Base(dest)+".extract-*")
+}
+
+// swapStaged replaces dest with the staged directory, which must be a sibling
+// of dest so the rename stays on one filesystem.
+func swapStaged(dest, staged string) error {
+	parent := filepath.Dir(dest)
+	if err := os.MkdirAll(parent, 0o755); err != nil {
+		return err
+	}
+	if err := os.RemoveAll(dest); err != nil {
+		return err
+	}
+	return os.Rename(staged, dest)
 }
 
 // sniffArchive inspects the leading bytes of an archive file and returns
@@ -304,7 +338,9 @@ func relTo(prefix, name string) string {
 	return strings.TrimLeft(strings.TrimPrefix(name, prefix+"/"), "/")
 }
 
-// prepDest resets dest to a fresh empty directory.
+// prepDest resets dest to a fresh empty directory. No longer used by
+// ArchiveDownload/NpmPack (they extract into a staged dir and swap), but kept
+// for the traversal tests, which exercise the extractors directly.
 func prepDest(dest string) error {
 	if err := os.RemoveAll(dest); err != nil {
 		return err
