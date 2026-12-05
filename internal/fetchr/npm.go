@@ -4,13 +4,20 @@
 package fetchr
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 )
+
+// npmSubprocessTimeout bounds `npm pack`. The git fetcher has the same
+// bound: a hung pack (dead registry, waiting prompt) would otherwise stall
+// the CLI while the equipr lock is held.
+const npmSubprocessTimeout = 10 * time.Minute
 
 // NpmPack fetches the npm package spec (a name like "pkg", "pkg@1.2.3",
 // "@scope/pkg", an explicit "npm:<spec>", or a local directory path) into dest
@@ -24,7 +31,9 @@ func NpmPack(spec, dest string) error {
 	}
 	defer os.RemoveAll(work)
 
-	cmd := exec.Command("npm", "pack", strings.TrimPrefix(spec, "npm:"), "--json", "--pack-destination", work)
+	ctx, cancel := context.WithTimeout(context.Background(), npmSubprocessTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "npm", "pack", strings.TrimPrefix(spec, "npm:"), "--json", "--pack-destination", work)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("npm pack %s: %w: %s", spec, err, strings.TrimSpace(string(out)))

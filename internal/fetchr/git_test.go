@@ -1,10 +1,12 @@
 package fetchr
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // git runs a git command in dir.
@@ -95,5 +97,56 @@ func TestGitRefExistsAndDefaultBranch(t *testing.T) {
 	// of silently resolving it against the default branch's tree.
 	if GitRefExists(dest, "feature/x") {
 		t.Error("GitRefExists(feature/x) = true; a shallow default-branch clone should not carry it")
+	}
+}
+
+// Guardrails that keep a hung git from hanging the whole CLI (which also
+// holds the equipr lock, so every later command waits silently behind it).
+func TestGitCommandEnv(t *testing.T) {
+	t.Setenv("EQUIPR_TEST_MARKER", "1")
+	cmd := gitCommand(context.Background(), "status")
+	var prompt, marker bool
+	for _, kv := range cmd.Env {
+		if kv == "GIT_TERMINAL_PROMPT=0" {
+			prompt = true
+		}
+		if kv == "EQUIPR_TEST_MARKER=1" {
+			marker = true
+		}
+	}
+	if !prompt {
+		t.Error("GIT_TERMINAL_PROMPT=0 missing; a credential prompt would hang equipr while it holds the lock")
+	}
+	if !marker {
+		t.Error("user environment not inherited; credential helpers and config rewrites would be lost")
+	}
+}
+
+// A git invocation that would hang must be killed by the context deadline.
+func TestGitCommandTimesOut(t *testing.T) {
+	repo := initRepo(t)
+	if err := os.WriteFile(filepath.Join(repo, "f.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	hook := filepath.Join(repo, ".git", "hooks", "pre-commit")
+	if err := os.WriteFile(hook, []byte("#!/bin/sh\nsleep 30\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	// hook executable bit
+	if err := os.Chmod(hook, 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer cancel()
+	cmd := gitCommand(ctx, "-C", repo, "-c", "user.email=t@e.dev", "-c", "user.name=t", "commit", "-qam", "x")
+	start := time.Now()
+	err := cmd.Run()
+	elapsed := time.Since(start)
+	if err == nil {
+		t.Fatal("pre-commit hook that sleeps should time out")
+	}
+	if elapsed >= 10*time.Second {
+		t.Fatalf("command was not killed at the deadline (waited %s)", elapsed)
 	}
 }
