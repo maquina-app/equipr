@@ -160,3 +160,37 @@ func TestGitCommandTimesOut(t *testing.T) {
 		t.Fatalf("CombinedOutput was not released at the deadline (waited %s)", elapsed)
 	}
 }
+
+// Regression: the pinned-fetch calls added with --ref (ls-remote, and the
+// clone/fetch attempts of GitFetchRef) ran bare exec.Command — no deadline, no
+// GIT_TERMINAL_PROMPT=0 — so a hung remote stalled `add --ref`/`update` while
+// holding the cache lock. A fake git that hangs in a child (the shape of a
+// stuck git-remote-https) must be cut off by the deadline.
+func TestPinnedFetchCallsAreBounded(t *testing.T) {
+	bin := t.TempDir()
+	fake := filepath.Join(bin, "git")
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nsh -c 'sleep 30'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	oldT, oldW := gitSubprocessTimeout, subprocessWaitDelay
+	gitSubprocessTimeout, subprocessWaitDelay = 300*time.Millisecond, 200*time.Millisecond
+	t.Cleanup(func() { gitSubprocessTimeout, subprocessWaitDelay = oldT, oldW })
+
+	for name, call := range map[string]func() error{
+		"GitLsRemote": func() error { _, err := GitLsRemote("https://example.invalid/r.git", "main"); return err },
+		"GitFetchRef": func() error {
+			_, err := GitFetchRef("https://example.invalid/r.git", "main", filepath.Join(t.TempDir(), "d"))
+			return err
+		},
+	} {
+		start := time.Now()
+		err := call()
+		if elapsed := time.Since(start); elapsed >= 10*time.Second {
+			t.Errorf("%s was not cut off at the deadline (waited %s)", name, elapsed)
+		}
+		if err == nil {
+			t.Errorf("%s: a hung git should fail", name)
+		}
+	}
+}

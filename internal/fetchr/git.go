@@ -22,7 +22,7 @@ import (
 // prompt into a closed pipe) stalls the CLI while it holds the equipr lock,
 // and every later command hangs behind it. The HTTP fetcher has the same 10
 // minute bound.
-const gitSubprocessTimeout = 10 * time.Minute
+var gitSubprocessTimeout = 10 * time.Minute // a var so tests can shorten it
 
 // subprocessWaitDelay bounds how long a git or npm call may keep equipr
 // waiting after its deadline kills the process. Killing git does not kill its
@@ -126,7 +126,9 @@ func IsSHA(ref string) bool { return shaRef.MatchString(ref) }
 // or "" when url has no such branch or tag (a sha, or a deleted ref). An
 // annotated tag resolves to the commit it tags, not the tag object.
 func GitLsRemote(url, ref string) (string, error) {
-	cmd := exec.Command("git", "ls-remote", url, "refs/heads/"+ref, "refs/tags/"+ref, "refs/tags/"+ref+"^{}")
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
+	cmd := gitCommand(ctx, "ls-remote", url, "refs/heads/"+ref, "refs/tags/"+ref, "refs/tags/"+ref+"^{}")
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("git ls-remote %s %s: %w: %s", url, ref, err, strings.TrimSpace(string(out)))
@@ -159,12 +161,16 @@ func GitFetchRef(url, ref, dest string) (string, error) {
 			{"-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", "FETCH_HEAD"}},
 		{{"clone", "-q", url, dest}, {"-C", dest, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", ref}},
 	}
+	// One deadline covers every attempt: a remote that hangs the first form
+	// would hang the others too, and the run holds the cache lock throughout.
+	ctx, cancel := context.WithTimeout(context.Background(), gitSubprocessTimeout)
+	defer cancel()
 	var last error
 	for _, steps := range attempts {
 		os.RemoveAll(dest)
 		last = nil
 		for _, args := range steps {
-			cmd := exec.Command("git", args...)
+			cmd := gitCommand(ctx, args...)
 			if out, err := cmd.CombinedOutput(); err != nil {
 				last = fmt.Errorf("git %s: %w: %s", args[0], err, strings.TrimSpace(string(out)))
 				break
