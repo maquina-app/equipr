@@ -10,8 +10,11 @@ import "errors"
 // to exit code 2.
 var ErrNotFound = errors.New("not found")
 
-// ErrConflict marks a --on-conflict=fail abort (or a conflict the user
-// declined). It maps to exit code 3.
+// ErrConflict marks a refusal to overwrite something equipr does not own: a
+// --on-conflict=fail abort, a git-tracked project .mcp.json, or an add whose
+// derived source id belongs to another origin. It maps to exit code 3. A
+// conflict the user declined at the prompt is not an error: the run notes it
+// as skipped and continues, so it reaches exit 0.
 var ErrConflict = errors.New("conflict")
 
 // ErrEnv marks an environment problem: an agent with no verified project

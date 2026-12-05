@@ -444,7 +444,7 @@ These are equipr's documented, stable choices — safe to branch on in scripts:
 | `0` | success (including `doctor` with no issues) |
 | `1` | generic or usage error |
 | `2` | source / plugin / component not found (or nothing to uninstall) |
-| `3` | conflict (`--on-conflict=fail`, a declined overwrite that stopped the run, or a git-tracked project `.mcp.json`) |
+| `3` | conflict (`--on-conflict=fail`, a git-tracked project `.mcp.json`, or `add` of an origin whose derived source id is already taken by another origin); a declined overwrite counts as a skip and the run exits 0 |
 | `4` | environment (`HOME` unset, no agents detected, an agent with no project layout, a cache-lock timeout, `--git-exclude` outside a git work tree) |
 | `5` | `doctor` found issues |
 
