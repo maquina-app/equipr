@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"sort"
+	"strings"
 
 	"github.com/spf13/cobra"
 
@@ -73,8 +75,31 @@ func runUpdate(cmd *cobra.Command, opts *updateOptions) error {
 		return err
 	}
 
-	printUpdateReport(cmd, res, opts.dryRun)
-	return nil
+	printUpdateReport(cmd, res, opts.dryRun, scopeArgs(scope))
+	return refreshFailure(res)
+}
+
+// refreshFailure turns held sources into a non-zero exit (1) once the report
+// is out. A source that could not be reloaded no longer aborts the others, but
+// a script must still be able to tell that it did not refresh: before held
+// sources existed, that run exited 1, and exiting 0 would read as success.
+func refreshFailure(res *install.UpdateResult) error {
+	held := map[string]bool{}
+	for _, c := range res.Changes {
+		if c.Kind == install.ChangeRefreshFailed {
+			held[c.SourceID] = true
+		}
+	}
+	if len(held) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(held))
+	for id := range held {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	return fmt.Errorf("%d source(s) could not be refreshed and their installs were left unchanged: %s",
+		len(ids), strings.Join(ids, ", "))
 }
 
 func validatePolicy(p install.ConflictPolicy) error {
@@ -95,7 +120,34 @@ type updateJSON struct {
 	Moved []install.RefMove `json:"moved,omitempty"`
 }
 
-func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun bool) {
+// scopeArgs is the flag suffix that makes a suggested command act on the same
+// scope as this run. A project-scope record is invisible to a user-scope
+// uninstall, so a hint without it fails with "not installed"; the root is
+// always spelled out, so the hint works from any directory.
+func scopeArgs(scope agent.Scope) string {
+	if !scope.IsProject() {
+		return ""
+	}
+	return " --scope project --root " + shellArg(scope.Base)
+}
+
+// shellArg single-quotes s unless it is made only of characters no shell
+// treats specially, so a pasted hint survives spaces in a project path.
+func shellArg(s string) string {
+	safe := s != ""
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || strings.ContainsRune("_./@:+-", r)) {
+			safe = false
+			break
+		}
+	}
+	if safe {
+		return s
+	}
+	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+}
+
+func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun bool, scopeFlags string) {
 	if jsonFlag(cmd) {
 		counts := map[install.ChangeKind]int{}
 		for _, c := range res.Changes {
@@ -139,10 +191,10 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 		case install.ChangeConflictSkipped:
 			outf(cmd, "  conflict  %s/%s %s@%s left as-is (locally modified)\n", c.SourceID, c.Plugin, c.Component, c.Agent)
 		case install.ChangeObsolete:
-			outf(cmd, "  obsolete  %s/%s %s@%s no longer in source; record kept — run `equipr uninstall %s/%s` to remove the files\n", c.SourceID, c.Plugin, c.Component, c.Agent, c.Plugin, c.Component)
+			outf(cmd, "  obsolete  %s/%s %s@%s no longer in source; record kept — run `equipr uninstall %s/%s:%s%s` to remove it\n", c.SourceID, c.Plugin, c.Component, c.Agent, c.SourceID, c.Plugin, c.Component, scopeFlags)
 		case install.ChangeDryRun:
 			if c.Conflict {
-				outf(cmd, "  would-conflict %s/%s %s@%s (%s) — local change, needs --on-conflict\n",
+				outf(cmd, "  would-conflict %s/%s %s@%s (%s) — locally modified; resolved by --on-conflict (default: prompt)\n",
 					c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
 			} else {
 				outf(cmd, "  would     %s/%s %s@%s (%s)\n", c.SourceID, c.Plugin, c.Component, c.Agent, versionChange(c.OldVersion, c.NewVersion))
@@ -161,13 +213,14 @@ func printUpdateReport(cmd *cobra.Command, res *install.UpdateResult, dryRun boo
 			outf(cmd, "  note      %s: %s\n", c.SourceID, c.Err)
 		}
 	}
-	outf(cmd, "  %d up-to-date, %d applied, %d conflict, %d skipped, %d obsolete%s\n",
+	outf(cmd, "  %d up-to-date, %d applied, %d conflict, %d skipped, %d obsolete%s%s\n",
 		counts[install.ChangeUpToDate],
 		counts[install.ChangeApplied],
 		counts[install.ChangeConflict],
 		counts[install.ChangeConflictSkipped],
 		counts[install.ChangeObsolete],
-		dryTail(dryRun, counts[install.ChangeDryRun]+counts[install.ChangeRefreshFailed]),
+		dryTail(dryRun, counts[install.ChangeDryRun]),
+		refreshFailedTail(counts[install.ChangeRefreshFailed]),
 	)
 }
 
@@ -176,6 +229,15 @@ func dryTail(dryRun bool, would int) string {
 		return ""
 	}
 	return fmt.Sprintf(", %d would-update", would)
+}
+
+// refreshFailedTail adds the held-record count to the summary only when there
+// is one, so the line is unchanged for every run without a broken source.
+func refreshFailedTail(n int) string {
+	if n == 0 {
+		return ""
+	}
+	return fmt.Sprintf(", %d refresh-failed", n)
 }
 
 // versionChange renders a version transition, ranking it with semver where both

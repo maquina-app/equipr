@@ -268,6 +268,12 @@ equipr update --on-conflict=skip    # leave locally-modified targets alone
 equipr update --on-conflict=fail    # abort on the first local modification
 ```
 
+A source whose fetched tree can no longer be loaded (say, upstream dropped its
+manifest) is reported as `refresh-failed`: its installs are left untouched, the
+other sources still update, and the run exits `1`. A component removed upstream
+is reported as `obsolete`; its record is kept so the suggested
+`equipr uninstall <source>/<plugin>:<component>` can still remove it.
+
 Pin a git source to a tag, branch, or commit:
 
 ```sh
