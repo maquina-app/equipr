@@ -38,6 +38,7 @@ import (
 	"github.com/maquina-app/equipr/internal/model"
 	"github.com/maquina-app/equipr/internal/source"
 	"github.com/maquina-app/equipr/internal/state"
+	"github.com/maquina-app/equipr/internal/version"
 )
 
 // ConflictPolicy is how `equipr update` handles a locally-modified installed
@@ -215,6 +216,9 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		}
 		if s.Ref != "" {
 			reloaded.Ref, reloaded.ResolvedSHA = s.Ref, sha
+		}
+		if fetchFailed[id] != nil {
+			carryVersions(reloaded, s)
 		}
 		reloaded.Digest = source.TreeDigest(source.EffectiveRoot(reloaded.LocalDir, reloaded.Subpath))
 		fresh[id] = reloaded
@@ -611,6 +615,24 @@ func isSymlink(path string) bool {
 func pathExists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
+}
+
+// carryVersions restores the registered version of every plugin that a reload
+// after a failed fetch could only resolve as unknown. Without the fetch there
+// is no git SHA or archive digest to fall back on (§7), yet the cache is the
+// same content those versions described — the fetchers leave it untouched on
+// failure — so the registered version is still the true one. Persisting
+// "unknown" instead would rewrite sources.json on every transient network
+// failure and report a spurious version change on the next good update.
+func carryVersions(reloaded, registered *model.Source) {
+	for _, p := range reloaded.Plugins {
+		if p.Version != version.Unknown {
+			continue
+		}
+		if old := findPluginOrNil(registered, p.Name); old != nil && old.Version != "" {
+			p.Version = old.Version
+		}
+	}
 }
 
 func findPluginOrNil(s *model.Source, name string) *model.Plugin {

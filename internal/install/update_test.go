@@ -606,3 +606,48 @@ func TestRefreshedSourcesChangedComparesByName(t *testing.T) {
 		t.Fatal("a removed plugin was not detected")
 	}
 }
+
+// Regression: when a refetch failed, update reloaded the unchanged cache with
+// an empty SHA, so every plugin whose version comes from the git SHA (no
+// version in plugin.json — the common case for a skills repo) resolved to
+// "unknown", and that degraded version was persisted to sources.json and
+// reported as the new version. One transient network failure rewrote the
+// registry; the next good update then reported a spurious unknown→SHA change.
+func TestUpdateFetchFailureKeepsSHAVersion(t *testing.T) {
+	repo := t.TempDir()
+	git(t, repo, "init", "-q", "-b", "main")
+	mustWrite(t, filepath.Join(repo, "plugin.json"), `{"name":"demo"}`)
+	mustWrite(t, filepath.Join(repo, "skills", "demo", "SKILL.md"), "# demo\n")
+	commitAll(t, repo, "init")
+
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+	sha, err := fetchr.GitHeadSHA(cache)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The remote becomes unreachable: the pull fails, the cache is intact.
+	if err := os.Rename(repo, repo+"-gone"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := Update(UpdateParams{Home: home, State: st, Sources: sourcesStore, Policy: ConflictSkip})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range res.Changes {
+		if c.Err == "" {
+			t.Errorf("change %+v does not report the failed fetch", c)
+		}
+		if c.NewVersion != sha {
+			t.Errorf("new version = %q after a failed fetch, want the cached HEAD %q", c.NewVersion, sha)
+		}
+	}
+	srcs, err := sourcesStore.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v := srcs[0].Plugins[0].Version; v != sha {
+		t.Errorf("persisted version = %q after a failed fetch, want %q", v, sha)
+	}
+}
