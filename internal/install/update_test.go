@@ -566,3 +566,43 @@ func TestUpdateDryRunMarksConflict(t *testing.T) {
 		t.Fatalf("dry-run clobbered the local edit: %q", got)
 	}
 }
+
+// refreshedSourcesChanged compares plugins as name→version sets, not by list
+// index: an upstream reorder must not rewrite sources.json (harmless churn
+// that dates files and can race other writers), and a rename must not hide
+// behind index alignment.
+func TestRefreshedSourcesChangedComparesByName(t *testing.T) {
+	reordered := func(ps []*model.Plugin) []*model.Plugin {
+		return []*model.Plugin{ps[1], ps[0]}
+	}
+	cur := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "a", Version: "1.0.0"}, {Name: "b", Version: "2.0.0"},
+	}}
+	fresh := &model.Source{ID: "s", Digest: "d1", Plugins: reordered(cur.Plugins)}
+
+	if refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": fresh}) {
+		t.Fatal("an upstream plugin reorder was treated as a registry change")
+	}
+
+	// A rename is a real change, in either position.
+	renamed := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "c", Version: "2.0.0"}, {Name: "b", Version: "2.0.0"},
+	}}
+	if !refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": renamed}) {
+		t.Fatal("an upstream plugin rename hid behind index alignment")
+	}
+
+	// A new and a removed plugin are real changes too.
+	added := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "a", Version: "1.0.0"}, {Name: "b", Version: "2.0.0"}, {Name: "c", Version: "1.0.0"},
+	}}
+	if !refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": added}) {
+		t.Fatal("an added plugin was not detected")
+	}
+	dropped := &model.Source{ID: "s", Digest: "d1", Plugins: []*model.Plugin{
+		{Name: "a", Version: "2.0.0"}, {Name: "c", Version: "1.0.0"},
+	}}
+	if !refreshedSourcesChanged([]*model.Source{cur}, map[string]*model.Source{"s": dropped}) {
+		t.Fatal("a removed plugin was not detected")
+	}
+}

@@ -650,14 +650,24 @@ func refreshedSourcesChanged(cur []*model.Source, fresh map[string]*model.Source
 		if old.ResolvedSHA != f.ResolvedSHA || old.LocalDir != f.LocalDir {
 			return true
 		}
-		if len(old.Plugins) != len(f.Plugins) {
+		// Plugins are compared as name→version sets, not positionally: the
+		// index only reflects this run's sort order, so an upstream reorder —
+		// the exact thing a marketplace or plugin list can do for free — must
+		// not force a registry rewrite, and a rename must not hide behind
+		// index alignment.
+		oldSet := make(map[string]string, len(old.Plugins))
+		for _, p := range old.Plugins {
+			oldSet[p.Name] = p.Version
+		}
+		newSet := make(map[string]string, len(f.Plugins))
+		for _, p := range f.Plugins {
+			newSet[p.Name] = p.Version
+		}
+		if len(oldSet) != len(newSet) {
 			return true
 		}
-		for i, p := range old.Plugins {
-			if i >= len(f.Plugins) {
-				return true
-			}
-			if p.Name != f.Plugins[i].Name || p.Version != f.Plugins[i].Version {
+		for name, v := range newSet {
+			if old, ok := oldSet[name]; !ok || old != v {
 				return true
 			}
 		}
