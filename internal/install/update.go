@@ -68,7 +68,8 @@ const (
 	// ChangeConflictSkipped means a locally-modified target was left alone.
 	ChangeConflictSkipped ChangeKind = "conflict-skipped"
 	// ChangeObsolete means the component no longer exists upstream; its record
-	// was dropped (installed files are left in place for `uninstall`/`doctor`).
+	// is KEPT so `uninstall` (manifest-driven) can still remove the installed
+	// files, and every later update re-flags it until the user removes it.
 	ChangeObsolete ChangeKind = "obsolete"
 	// ChangeDryRun means the update is in --dry-run mode; nothing was written.
 	ChangeDryRun ChangeKind = "would-update"
@@ -295,7 +296,10 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		if rec.ComponentType == model.ComponentMCP {
 			if !mcpServerExists(freshPlugin, rec.Component) {
 				change.Kind = ChangeObsolete
-				result.Changes = append(result.Changes, change) // record dropped
+				// Record kept, not dropped: see the skill/command branch below —
+				// for MCP the stranded artifact includes the config key.
+				updated = append(updated, rec)
+				result.Changes = append(result.Changes, change)
 				continue
 			}
 			if p.DryRun {
@@ -322,7 +326,14 @@ func Update(p UpdateParams) (*UpdateResult, error) {
 		// skill / command
 		if !pathExists(rec.SourcePath) {
 			change.Kind = ChangeObsolete
-			result.Changes = append(result.Changes, change) // record dropped
+			// Record kept, not dropped: uninstall works purely from the
+			// manifest, so dropping the record here stranded the installed
+			// files with no command able to remove them — the source stays
+			// registered, so doctor's orphaned-record check never fires
+			// either. The record persists until an explicit `equipr
+			// uninstall`, and every later update keeps flagging it.
+			updated = append(updated, rec)
+			result.Changes = append(result.Changes, change)
 			continue
 		}
 		newHash := hashOf(rec.SourcePath)

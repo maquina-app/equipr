@@ -366,3 +366,9 @@ to publish, on `homebrew-tap` to push the cask).
   `--on-conflict=skip|overwrite|fail` against a hand-edited target.
   `sandbox/home` picks up a read-only module cache; `chmod -R u+w sandbox`
   before deleting.
+- `[CORRECTED 2026-12]` **`update`'s `obsolete` branch keeps the record, it does not drop it.** The
+  Phase-4 note ("update drops the record and reports it, leaving files for `uninstall`/`doctor") was
+  self-contradictory: `uninstall` is manifest-driven, so a dropped record made the installed files
+  unreachable by any command, and the source stays registered so `doctor`'s orphaned-record check
+  never fires. Keeping the record keeps `uninstall` working; each later update re-flags it until the
+  user removes it. Found by auditing #11 during the code review.

@@ -460,3 +460,65 @@ func TestUpdateHoldsBrokenSource(t *testing.T) {
 		t.Fatalf("held source's digest changed: %q -> %q", preDigest, srcs[0].Digest)
 	}
 }
+
+// Regression: a component removed upstream used to drop its install record
+// ("obsolete") while leaving the installed files on disk — and since
+// uninstall is manifest-driven and the source stays registered (doctor's
+// orphaned-record check never fires), no command could remove the files.
+// The record is now KEPT until an explicit uninstall, and update keeps
+// flagging it.
+func TestUpdateObsoleteKeepsRecordUntilUninstall(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	// Remove the skill upstream and commit.
+	if err := os.RemoveAll(filepath.Join(repo, "skills")); err != nil {
+		t.Fatal(err)
+	}
+	commitAll(t, repo, "remove skill")
+
+	res, err := Update(UpdateParams{
+		Home:    home,
+		State:   st,
+		Sources: sourcesStore,
+		Policy:  ConflictOverwrite,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	obsolete := 0
+	for _, c := range res.Changes {
+		if c.Kind == ChangeObsolete {
+			obsolete++
+		}
+	}
+	if obsolete == 0 {
+		t.Fatalf("no obsolete changes reported: %+v", res.Changes)
+	}
+
+	// The record survived and the installed file is still on disk.
+	recs, err := st.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) == 0 {
+		t.Fatal("record dropped for an obsolete component; uninstall can no longer find it")
+	}
+	target := filepath.Join(home, ".claude", "skills", "demo")
+	if _, err := os.Stat(target); err != nil {
+		t.Fatalf("installed target vanished without uninstall: %v", err)
+	}
+
+	// uninstall is the exit from this state, and it removes both.
+	if _, err := Uninstall(UninstallParams{Home: home, State: st, SourceID: "test", Plugin: "demo"}); err != nil {
+		t.Fatalf("uninstall of an obsolete component: %v", err)
+	}
+	if _, err := os.Stat(target); !os.IsNotExist(err) {
+		t.Fatalf("target still present after uninstall: %v", err)
+	}
+	recs, _ = st.Load()
+	if len(recs) != 0 {
+		t.Fatalf("records survive uninstall: %+v", recs)
+	}
+}
