@@ -295,6 +295,17 @@ corrupts a real user config. Write its tests first.
   server's name survives in the file after its key is gone. `status` and
   `doctor` go through `agent.HasMCP` (gjson / parsed TOML header), the same key
   the editors write.
+- `[OPEN 2026-12]` **`make release-check` fails on `homebrew_casks.hooks.post.install`
+  — do not "fix" it by renaming the key.** goreleaser 2.20 deprecates it, and
+  `goreleaser check` treats any deprecation as failure. The schema's sibling
+  `install_steps` renders `postflight_steps do`, Homebrew 7's *declarative*
+  steps DSL: our Ruby body (`system_command`, `#{staged_path}`) then fails to
+  load (`undefined local variable 'staged_path'`), breaking `brew install
+  equipr` for everyone. The legacy `postflight` still loads with a deprecation
+  warning, so releases ship with it. Migrating means rewriting the body as
+  steps (`on_macos { run "/usr/bin/xattr", … }`) and proving it with a real
+  `brew install` from the tap. Check a generated cask loads with
+  `brew ruby -e "require 'cask/cask_loader'; Cask::CaskLoader::FromContentLoader.new(File.read('dist/homebrew/Casks/equipr.rb')).load(config: nil)"`.
 
 ## Spec detail (embedded source of truth)
 
