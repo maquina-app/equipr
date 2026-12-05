@@ -237,3 +237,30 @@ func idsOf(agents []*Agent) map[ID]bool {
 	}
 	return ids
 }
+
+// Regression: All()/ByID used to hand out the package-level singletons, so
+// `install --mechanism symlink` mutated claudeCode/codex/… permanently. In a
+// one-shot CLI it's invisible; in anything composing commands (tests reusing
+// the command tree) the override leaks into later runs. The registry must
+// return fresh copies.
+func TestAllReturnsCopies(t *testing.T) {
+	first := All()
+	first[0].Mechanism = "poisoned"
+	first[0].DisplayName = "also poisoned"
+
+	second := All()
+	if second[0].Mechanism == "poisoned" || second[0].DisplayName == "also poisoned" {
+		t.Fatalf("mutation leaked into the agent registry: %+v", second[0])
+	}
+	if second[0] == first[0] {
+		t.Fatal("All() returned the same pointer twice; overrides would persist")
+	}
+
+	// Mutation of one agent's copy never reaches its siblings.
+	third := All()
+	for _, a := range third[1:] {
+		if a.Mechanism == "poisoned" {
+			t.Fatalf("sibling %s inherited a sibling's mutation", a.ID)
+		}
+	}
+}

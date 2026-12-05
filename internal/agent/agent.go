@@ -128,9 +128,23 @@ func dirExists(path string) bool {
 	return err == nil && info.IsDir()
 }
 
-// All returns the four agents in a stable order.
+// allAgents is the registry backing All(); the package must never hand these
+// pointers out directly, because callers legitimately apply per-run overrides
+// (the --mechanism flag mutates Agent.Mechanism) to the returned agents.
+var allAgents = []*Agent{claudeCode, codex, openCode, pi}
+
+// All returns the four agents in a stable order as fresh copies. Handing out
+// the package-level pointers made `--mechanism` a permanent mutation of the
+// singletons — harmless only while processes are single-run; anything that
+// composes commands (tests reusing the command tree) would inherit the
+// override into later runs.
 func All() []*Agent {
-	return []*Agent{claudeCode, codex, openCode, pi}
+	out := make([]*Agent, 0, len(allAgents))
+	for _, a := range allAgents {
+		c := *a
+		out = append(out, &c)
+	}
+	return out
 }
 
 // ByID returns the agent matching id, or an error.
