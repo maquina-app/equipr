@@ -1,27 +1,12 @@
 package main
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// makeAPRepoAt builds an AP git repo (root plugin.json) at dir with the given
-// plugin name, so two different directories can share a final path segment.
-func makeAPRepoAt(t *testing.T, dir, name string) {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "plugin.json"),
-		[]byte(`{"name":"`+name+`","version":"1.0.0"}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	runGit(t, dir, "init", "-q", "-b", "main")
-	runGit(t, dir, "add", "-A")
-	runGit(t, dir, "-c", "user.email=t@e.dev", "-c", "user.name=t", "commit", "-qm", "init")
-}
+// makeAPRepoAt is shared with add_cleanup_test.go (same package).
 
 // Regression: IDFromOrigin takes the origin's final path segment, so adding
 // .../B/tools after .../A/tools used to git-pull A's existing cache dir and

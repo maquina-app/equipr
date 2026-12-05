@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -100,14 +101,19 @@ func runAdd(cmd *cobra.Command, origin, ref string) error {
 	}
 
 	// A /tree/<ref>/<path> URL cannot be split without knowing the repo's real
-	// refs, so it is resolved now that the clone exists.
+	// refs, so it is resolved now that the clone exists. A tree we fetched but
+	// cannot use is poison for the next add of the same ID: Fetch treats any
+	// existing dest as a cloneable repo and git-pulls it — every failure from
+	// here on cleans the dest up first.
 	if err := o.ResolveTree(dest, fetchr.GitRefExists, fetchr.GitDefaultBranch(dest)); err != nil {
+		os.RemoveAll(dest) // under the cache lock, before releasing it
 		unlockCache()
 		return err
 	}
 
 	src, err := source.Load(dest, o, id, sha)
 	if err != nil {
+		os.RemoveAll(dest) // under the cache lock, before releasing it
 		unlockCache()
 		return err
 	}

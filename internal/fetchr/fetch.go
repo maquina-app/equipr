@@ -5,6 +5,7 @@ package fetchr
 
 import (
 	"os"
+	"path/filepath"
 
 	"github.com/maquina-app/equipr/internal/model"
 )
@@ -21,8 +22,24 @@ func Fetch(kind model.OriginKind, origin, dest string) (string, error) {
 		return ArchiveDownload(origin, dest)
 	default: // git
 		if _, err := os.Stat(dest); err == nil {
-			return GitPull(dest)
+			if hasGitDir(dest) {
+				return GitPull(dest)
+			}
+			// A leftover non-git cache dir (a failed earlier add, or manual
+			// junk) cannot be pulled: pulling it surfaced as a cryptic git
+			// failure that never explained the real problem. It is equipr's
+			// own cache, so reset it and clone fresh.
+			if err := os.RemoveAll(dest); err != nil {
+				return "", err
+			}
 		}
 		return GitClone(origin, dest)
 	}
+}
+
+// hasGitDir reports whether dir looks like a git repository (its .git entry,
+// dir or file for linked worktrees).
+func hasGitDir(dir string) bool {
+	_, err := os.Stat(filepath.Join(dir, ".git"))
+	return err == nil
 }
