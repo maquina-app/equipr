@@ -87,8 +87,8 @@ func Doctor(p DoctorParams) ([]DoctorIssue, error) {
 			})
 		}
 
-		if r.Mechanism == string(agent.MechanismSymlink) && isSymlink(r.Target) {
-			if dest, err := os.Readlink(r.Target); err == nil && !pathExists(dest) {
+		if r.Mechanism == string(agent.MechanismSymlink) && symlinkBroken(r.Target) {
+			if dest, err := os.Readlink(r.Target); err == nil {
 				issues = append(issues, DoctorIssue{
 					Kind:   "broken-symlink",
 					Record: r,

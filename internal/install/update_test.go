@@ -387,6 +387,49 @@ func TestStatus(t *testing.T) {
 	}
 }
 
+// Regression: status checked targets with Lstat, so a symlinked install whose
+// source dir vanished from the cache — a dangling link — reported "ok" while
+// doctor flagged the same record broken-symlink.
+func TestStatusDanglingSymlinkIsMissing(t *testing.T) {
+	repo := apRepo(t, "1.0.0", "# demo\nv1\n")
+	cache, sourcesStore, st, home := newUpdateHarness(t, repo)
+	installDemoSkill(t, cache, st, home)
+
+	if err := os.RemoveAll(filepath.Join(cache, "skills", "demo")); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := Status(st, sourcesStore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, e := range entries {
+		if e.Mechanism != string(agent.MechanismSymlink) {
+			continue
+		}
+		checked++
+		if e.State != "missing" {
+			t.Errorf("%s: dangling symlink state = %s, want missing", e.Agent, e.State)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no symlink records installed; the test is not exercising anything")
+	}
+	issues, err := Doctor(DoctorParams{Home: home, State: st, Sources: sourcesStore})
+	if err != nil {
+		t.Fatal(err)
+	}
+	broken := 0
+	for _, is := range issues {
+		if is.Kind == "broken-symlink" {
+			broken++
+		}
+	}
+	if broken != checked {
+		t.Errorf("doctor broken-symlink findings = %d, want %d (one per dangling link)", broken, checked)
+	}
+}
+
 // Regression: one source whose tree cannot be reloaded used to abort the
 // whole update ("reload source %q after fetch"), blocking every other
 // source's refresh. Update must hold the broken source's records unchanged —

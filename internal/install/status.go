@@ -78,7 +78,11 @@ func recordState(r *state.InstallRecord) string {
 		}
 		return "missing"
 	default:
-		if !pathExists(r.Target) {
+		// pathExists uses Lstat, so a dangling symlink (its source dir gone
+		// from the cache) would count as present and report ok while doctor
+		// flags it broken. A link that resolves to nothing is missing as far
+		// as the agent is concerned.
+		if !pathExists(r.Target) || symlinkBroken(r.Target) {
 			return "missing"
 		}
 		if r.Mechanism == string(agent.MechanismSymlink) {

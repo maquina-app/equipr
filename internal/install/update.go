@@ -612,6 +612,18 @@ func isSymlink(path string) bool {
 	return fi.Mode()&os.ModeSymlink != 0
 }
 
+// symlinkBroken reports whether path is a symlink whose target does not
+// resolve. It follows the link with os.Stat rather than checking the raw
+// Readlink value, which for a relative link would be resolved against the
+// process's cwd instead of the link's own directory.
+func symlinkBroken(path string) bool {
+	if !isSymlink(path) {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err != nil
+}
+
 func pathExists(p string) bool {
 	_, err := os.Lstat(p)
 	return err == nil
