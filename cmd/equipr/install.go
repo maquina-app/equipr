@@ -204,12 +204,24 @@ func userAgents(cmd *cobra.Command, opts *installOptions, home string) ([]*agent
 	var targets []*agent.Agent
 	var err error
 	if len(opts.agents) > 0 {
-		targets, err = agent.DetectByIDs(home, toAgentIDs(opts.agents))
+		var missing []agent.ID
+		targets, missing, err = agent.DetectByIDSplits(home, toAgentIDs(opts.agents))
 		if err != nil {
 			return nil, err
 		}
 		if len(targets) == 0 {
 			return nil, errEnv("none of the requested agents are installed or configured under %s", home)
+		}
+		// Installing into a silent subset is how users end up with "it only
+		// worked for one of my agents" bugs: a misspelled or absent agent id
+		// must be visible, not skipped quietly.
+		if len(missing) > 0 && !jsonFlag(cmd) {
+			names := make([]string, 0, len(missing))
+			for _, id := range missing {
+				names = append(names, string(id))
+			}
+			cmd.PrintErrf("warning: skipping requested agent(s) not installed or configured under %s: %s\n",
+				home, strings.Join(names, ", "))
 		}
 	} else if yesFlag(cmd) {
 		// --yes: install into every present agent without prompting.

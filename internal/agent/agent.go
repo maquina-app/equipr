@@ -162,24 +162,38 @@ func ByID(id ID) (*Agent, error) {
 // $PATH). Absent agents are skipped during install.
 func Detect(home string) []*Agent { return Agents(Present(home)) }
 
-// DetectByIDs returns the agents in ids that are detected (present) under home.
-func DetectByIDs(home string, ids []ID) ([]*Agent, error) {
+// DetectByIDSplits returns the agents in ids that are detected (present) under
+// home, plus the requested ids that matched nothing — so callers can warn
+// about silently skipped targets instead of installing into an unnoticed
+// subset.
+func DetectByIDSplits(home string, ids []ID) ([]*Agent, []ID, error) {
 	detected := map[ID]bool{}
 	for _, a := range Detect(home) {
 		detected[a.ID] = true
 	}
-	var out []*Agent
+	var missing []ID
+	var agents []*Agent
 	for _, id := range ids {
 		a, err := ByID(id)
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
-		if !detected[a.ID] {
-			continue
+		aCopy := *a // registry copies, like All()
+		if detected[a.ID] {
+			agents = append(agents, &aCopy)
+		} else {
+			missing = append(missing, a.ID)
 		}
-		out = append(out, a)
 	}
-	return out, nil
+	return agents, missing, nil
+}
+
+// DetectByIDs returns the agents in ids that are detected (present) under home,
+// ignoring the ones that matched nothing. Prefer DetectByIDSplits when a
+// caller should tell the user that requested agents were skipped.
+func DetectByIDs(home string, ids []ID) ([]*Agent, error) {
+	agents, _, err := DetectByIDSplits(home, ids)
+	return agents, err
 }
 
 // OnPath returns the presences of agents whose binary is on $PATH, with the
